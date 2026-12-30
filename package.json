@@ -1,0 +1,54 @@
+{
+  "name": "9s-fb-autopost",
+  "version": "1.0.0",
+  "description": "9S FB Autopost - Automated Facebook Reels/Post publishing via Google Chrome with multi-profile proxy, Fanpage management, view-growth snapshots, and strict anti-wrong-post first comments",
+  "main": "./out/main/index.js",
+  "author": "9sgroupnine-web",
+  "homepage": "https://github.com/9sgroupnine-web/9S-FB-Autopost",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/9sgroupnine-web/9S-FB-Autopost.git"
+  },
+  "scripts": {
+    "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
+    "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
+    "typecheck": "npm run typecheck:node && npm run typecheck:web",
+    "start": "electron-vite preview",
+    "dev": "electron-vite dev",
+    "test": "vitest run",
+    "build": "npm run typecheck && electron-vite build",
+    "build:unpack": "npm run build && electron-builder --dir",
+    "build:win": "npm run build && electron-builder --win --publish never",
+    "build:linux": "npm run build && electron-builder --linux"
+  },
+  "dependencies": {
+    "@electron-toolkit/preload": "^3.0.2",
+    "@electron-toolkit/utils": "^4.0.0",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.52.0",
+    "playwright-core": "^1.52.0",
+    "socks": "^2.8.7",
+    "sql.js": "^1.14.2",
+    "tailwind-merge": "^3.7.0",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@electron-toolkit/tsconfig": "^2.0.0",
+    "@types/node": "^22.19.1",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@types/sql.js": "^1.4.11",
+    "@vitejs/plugin-react": "^5.1.1",
+    "autoprefixer": "^10.6.1",
+    "electron": "^39.2.6",
+    "electron-builder": "^26.0.12",
+    "electron-vite": "^5.0.0",
+    "postcss": "^8.5.29",
+    "react": "^19.2.1",
+    "react-dom": "^19.2.1",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.6",
+    "vitest": "^5.0.3"
+  }
+}

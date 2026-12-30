@@ -1,0 +1,41 @@
+appId: com.ninesfbautopost.app
+productName: 9S FB Autopost
+directories:
+  buildResources: build
+  output: dist
+files:
+  - '!**/.vscode/*'
+  - '!src/*'
+  - '!tests/*'
+  - '!electron.vite.config.{js,ts,mjs,cjs}'
+  - '!{.gitignore,README.md,vitest.config.ts}'
+  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+win:
+  executableName: 9S-FB-Autopost
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  artifactName: 9S-FB-Autopost-${version}-Setup.${ext}
+  shortcutName: 9S FB Autopost
+  uninstallDisplayName: 9S FB Autopost
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+mac:
+  entitlementsInherit: build/entitlements.mac.plist
+  notarize: false
+linux:
+  target:
+    - AppImage
+  maintainer: 9sgroupnine-web
+  category: Utility
+  artifactName: 9S-FB-Autopost-${version}.${ext}
+npmRebuild: false
+publish:
+  provider: github
+  owner: 9sgroupnine-web
+  repo: 9S-FB-Autopost
