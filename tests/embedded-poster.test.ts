@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -128,5 +128,19 @@ describe('Embedded fb-reel-poster backend (poster_core.mjs & server.mjs)', () =>
       child.kill()
       rmSync(tmpData, { recursive: true, force: true })
     }
+  })
+
+  it('validates post_reels.mjs syntax and AI label toggle wiring', () => {
+    const scriptPath = join(POSTER_DIR_CODE, 'post_reels.mjs')
+    execFileSync(process.execPath, ['--check', scriptPath])
+
+    const src = readFileSync(scriptPath, 'utf8')
+    expect(src).toContain('const ADD_AI_LABEL =')
+    expect(src).toContain('async function enableAiLabelIfAvailable(page)')
+    expect(src).toContain('thêm nhãn ai')
+    expect(src).toContain('add ai label')
+
+    const callCount = (src.match(/await enableAiLabelIfAvailable\(page\);/g) || []).length
+    expect(callCount).toBe(2)
   })
 })

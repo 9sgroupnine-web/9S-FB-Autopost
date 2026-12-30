@@ -86,6 +86,11 @@ const RAW_PROXY = args.proxy !== undefined ? String(args.proxy).trim() : String(
 const SKIP_UNAVAILABLE = args['skip-unavailable'] !== undefined
   ? Boolean(args['skip-unavailable'])
   : (fileConfig.skipUnavailable ?? true);
+const ADD_AI_LABEL = args['no-ai-label']
+  ? false
+  : (args['ai-label'] !== undefined
+    ? !/^(false|0|no|off)$/i.test(String(args['ai-label']).trim())
+    : (fileConfig.addAiLabel ?? true));
 const CONTINUE_ON_ERROR = args['stop-on-error']
   ? false
   : (args['continue-on-error'] !== undefined
@@ -817,6 +822,222 @@ async function pasteCaption(page, composer, caption) {
   await sleep(800);
 }
 
+async function enableAiLabelIfAvailable(page) {
+  if (!ADD_AI_LABEL) {
+    return { found: false, enabled: false, skipped: true };
+  }
+
+  const locateSwitch = async () => page.evaluate(() => {
+    const MARK = 'data-9s-ai-label-switch';
+    document.querySelectorAll(`[${MARK}]`).forEach((el) => el.removeAttribute(MARK));
+
+    const TITLE_RE = /(thêm nhãn ai|nhãn ai|add ai label|ai info|label as ai|made with ai|ai[- ]generated label|ai label|tambahkan label ai|tambah label ai|เพิ่มป้ายกำกับ ai|añadir etiqueta de ia|etiqueta de ia|adicionar rótulo de ia|ajouter un label ia|aiラベルを追加|ai 라벨 추가|添加\s*ai\s*标签)/i;
+    const DESC_RE = /(nội dung nhất định tạo bằng ai|tạo bằng ai và cảm giác như thật|label certain realistic ai|created with ai|made with realistic ai|content created with ai)/i;
+    const EXCLUDED_RE = /(quảng bá bài viết|boost post|boost reel|promote post|chia sẻ lên tin|share to (?:your )?story|thêm sản phẩm|add product|remix và sử dụng âm thanh gốc|remix and use original audio)/i;
+    const EXCLUDED_ATTR_RE = /(quảng bá|boost|promote|chia sẻ lên tin|share to (?:your )?story|sản phẩm|product|remix|quảng cáo|sponsor)/i;
+
+    const getLabelText = (el) => {
+      const direct = el.getAttribute('aria-label') || '';
+      const lb = el.getAttribute('aria-labelledby') || '';
+      const refText = lb
+        .split(/\s+/)
+        .map((id) => document.getElementById(id)?.innerText || '')
+        .join(' ');
+      return `${direct} ${refText}`.replace(/\s+/g, ' ').trim();
+    };
+
+    const readSwitchState = (el) => {
+      if (!el) return null;
+      const aria = el.getAttribute('aria-checked');
+      if (aria === 'true') return true;
+      if (aria === 'false') return false;
+      if (el.tagName === 'INPUT' && el.type === 'checkbox') return Boolean(el.checked);
+      const inner = el.querySelector?.('[role="switch"], input[type="checkbox"]');
+      if (inner) {
+        const ia = inner.getAttribute('aria-checked');
+        if (ia === 'true') return true;
+        if (ia === 'false') return false;
+        if (inner.tagName === 'INPUT' && inner.type === 'checkbox') return Boolean(inner.checked);
+      }
+      return null;
+    };
+
+    const hasLayout = (el) => {
+      if (!el) return false;
+      let cur = el;
+      for (let i = 0; i < 3 && cur; i++) {
+        const st = window.getComputedStyle(cur);
+        if (st.display === 'none' || st.visibility === 'hidden') return false;
+        const r = cur.getBoundingClientRect();
+        if (r.width >= 10 && r.height >= 10) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    };
+
+    const markAndReturn = (sw, matchedText, method) => {
+      sw.setAttribute(MARK, '1');
+      try {
+        sw.scrollIntoView({ block: 'center', behavior: 'instant' });
+      } catch {
+        try { sw.scrollIntoView({ block: 'center' }); } catch {}
+      }
+      return {
+        found: true,
+        checked: readSwitchState(sw),
+        method,
+        matchedText: String(matchedText || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+      };
+    };
+
+    const allSwitches = [...document.querySelectorAll('[role="switch"], input[type="checkbox"]')];
+
+    // Pass 1: Direct aria-label / aria-labelledby match on the switch itself
+    for (const sw of allSwitches) {
+      if (!hasLayout(sw)) continue;
+      const label = getLabelText(sw);
+      if (!label) continue;
+      if (EXCLUDED_ATTR_RE.test(label)) continue;
+      if (TITLE_RE.test(label)) {
+        return markAndReturn(sw, label, 'aria');
+      }
+    }
+
+    // Pass 2: Find visible text node matching AI label title/description, then walk up to the single-switch row
+    const candidates = [...document.querySelectorAll('span, div, label, p, h1, h2, h3, h4, strong')];
+    const matchedNodes = [];
+    for (const node of candidates) {
+      const txt = (node.innerText || '').replace(/\s+/g, ' ').trim();
+      if (!txt || txt.length > 220) continue;
+      if (!(TITLE_RE.test(txt) || DESC_RE.test(txt))) continue;
+      if (EXCLUDED_RE.test(txt)) continue;
+      // Prefer innermost matching element so we don't accidentally pick a large section wrapper
+      const childMatches = [...node.children].some((ch) => {
+        const ct = (ch.innerText || '').replace(/\s+/g, ' ').trim();
+        return ct && (TITLE_RE.test(ct) || DESC_RE.test(ct));
+      });
+      if (childMatches) continue;
+      if (!hasLayout(node)) continue;
+      matchedNodes.push({ node, txt, isTitle: TITLE_RE.test(txt) });
+    }
+
+    matchedNodes.sort((a, b) => (Number(b.isTitle) - Number(a.isTitle)) || (a.txt.length - b.txt.length));
+
+    for (const item of matchedNodes) {
+      let anc = item.node.parentElement;
+      for (let depth = 0; depth < 7 && anc && anc !== document.body; depth++, anc = anc.parentElement) {
+        const switches = [...anc.querySelectorAll('[role="switch"], input[type="checkbox"]')];
+        if (switches.length > 1) break; // Reached parent section containing sibling toggles (e.g. Boost post)
+        if (switches.length === 1) {
+          const ancText = (anc.innerText || '').replace(/\s+/g, ' ').trim();
+          if (ancText.length > 450) break;
+          if (EXCLUDED_RE.test(ancText)) break;
+          const sw = switches[0];
+          const swLabel = getLabelText(sw);
+          if (swLabel && EXCLUDED_ATTR_RE.test(swLabel)) break;
+          if (!hasLayout(sw)) break;
+          return markAndReturn(sw, item.txt, item.isTitle ? 'row-title' : 'row-desc');
+        }
+      }
+    }
+
+    return { found: false, checked: null };
+  }).catch(() => ({ found: false, checked: null }));
+
+  const readMarkedState = async () => page.evaluate(() => {
+    const sw = document.querySelector('[data-9s-ai-label-switch="1"]');
+    if (!sw) return null;
+    const aria = sw.getAttribute('aria-checked');
+    if (aria === 'true') return true;
+    if (aria === 'false') return false;
+    if (sw.tagName === 'INPUT' && sw.type === 'checkbox') return Boolean(sw.checked);
+    return null;
+  }).catch(() => null);
+
+  const dismissAiConfirmIfShown = async () => {
+    const dialogs = page.locator('[role="dialog"]');
+    const cnt = await dialogs.count().catch(() => 0);
+    for (let i = cnt - 1; i >= 0; i--) {
+      const dlg = dialogs.nth(i);
+      if (!(await dlg.isVisible().catch(() => false))) continue;
+      const txt = (await dlg.innerText().catch(() => '')).replace(/\s+/g, ' ');
+      if (txt.length > 700) continue; // Skip the full composer dialog
+      if (!/(nhãn ai|ai label|made with ai|tạo bằng ai|ai info|etiqueta de ia|rótulo de ia|label ia)/i.test(txt)) continue;
+      const confirmBtn = dlg.getByRole('button', { name: /^(Bật|Turn on|Xác nhận|Confirm|OK|Xong|Done|Đã hiểu|Got it)$/i }).first();
+      if (await confirmBtn.isVisible().catch(() => false)) {
+        await confirmBtn.click().catch(() => {});
+        await sleep(400);
+        return true;
+      }
+    }
+    return false;
+  };
+
+  try {
+    let found = await locateSwitch();
+    if (!found.found) {
+      // Wait briefly in case Share / AI label section renders slightly after the Post button
+      await sleep(800);
+      found = await locateSwitch();
+    }
+    if (!found.found) {
+      log('⚠️ Không tìm thấy nút "Thêm nhãn AI" trên giao diện này — bỏ qua và tiếp tục đăng.');
+      return { found: false, enabled: false };
+    }
+
+    await sleep(250);
+    let current = await readMarkedState();
+    if (current === null) current = found.checked;
+    if (current === true) {
+      log(`ℹ️ "Thêm nhãn AI" đã được bật sẵn (${found.matchedText}).`);
+      return { found: true, enabled: true, alreadyOn: true };
+    }
+
+    const swLocator = page.locator('[data-9s-ai-label-switch="1"]').first();
+    // Attempt 1: normal Playwright click (falls back to force click if input is visually wrapped)
+    try {
+      await swLocator.click({ timeout: 4000 });
+    } catch {
+      await swLocator.click({ force: true, timeout: 4000 }).catch(() => {});
+    }
+    await sleep(500);
+    await dismissAiConfirmIfShown();
+
+    current = await readMarkedState();
+    if (current !== true) {
+      // Attempt 2: click the switch element / closest label or wrapper directly in DOM
+      await page.evaluate(() => {
+        const sw = document.querySelector('[data-9s-ai-label-switch="1"]');
+        if (!sw) return;
+        const label = sw.closest('label');
+        const parent = sw.parentElement;
+        const safeTarget = (label && !label.querySelector('a'))
+          ? label
+          : (parent && !parent.querySelector('a') && parent.getBoundingClientRect().width >= 20 && parent.getBoundingClientRect().width <= 120 ? parent : sw);
+        if (typeof safeTarget.click === 'function') safeTarget.click();
+        else if (typeof sw.click === 'function') sw.click();
+      }).catch(() => {});
+      await sleep(500);
+      await dismissAiConfirmIfShown();
+      current = await readMarkedState();
+    }
+
+    if (current === true) {
+      log(`✅ Đã bật "Thêm nhãn AI" (${found.method}).`);
+      return { found: true, enabled: true, alreadyOn: false };
+    }
+    log('⚠️ Đã bấm "Thêm nhãn AI" nhưng chưa xác nhận được trạng thái bật — tiếp tục đăng.');
+    return { found: true, enabled: false };
+  } catch (err) {
+    log(`⚠️ Lỗi khi bật "Thêm nhãn AI": ${err?.message || err} — tiếp tục đăng.`);
+    return { found: false, enabled: false };
+  } finally {
+    await page.evaluate(() => {
+      document.querySelectorAll('[data-9s-ai-label-switch]').forEach((el) => el.removeAttribute('data-9s-ai-label-switch'));
+    }).catch(() => {});
+  }
+}
+
 async function submitReelPost(page, composer) {
   const findVisiblePostBtn = async () => {
     const btns = page.getByRole('button', { name: /^(Post|Đăng|Publish)$/i });
@@ -850,6 +1071,8 @@ async function submitReelPost(page, composer) {
     if (!(await verifyVideoStillAttached())) {
       throw new Error('Không thấy video trong giao diện đăng ngay trước khi bấm Post — đã HỦY để tránh đăng mỗi chữ!');
     }
+    await enableAiLabelIfAvailable(page);
+    postBtnLocator = await findVisiblePostBtn();
     log('Bấm Post để đăng Reel...');
     await postBtnLocator.click();
   } else {
@@ -906,6 +1129,8 @@ async function submitReelPost(page, composer) {
       throw new Error('Không thấy video trong giao diện Reel settings ngay trước khi bấm Post — đã HỦY để tránh đăng mỗi chữ!');
     }
 
+    await enableAiLabelIfAvailable(page);
+    postBtnLocator = await findVisiblePostBtn();
     log('Bấm Post để đăng Reel...');
     await postBtnLocator.click();
   }

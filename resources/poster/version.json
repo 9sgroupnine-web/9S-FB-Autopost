@@ -1,4 +1,4 @@
 {
-  "version": "3.0.2",
-  "note": "9S FB Studio Poster v3.0.2: tự động cập nhật bảng Báo Cáo realtime qua SSE khi Check, đồng bộ ngưỡng Reach >= 150, hiển thị nhãn Chỉ xem (view_only), và tự gộp kết quả từ page_check.json khi Check trực tiếp từ Google Sheet."
+  "version": "3.0.3",
+  "note": "9S FB Studio Poster v3.0.3: tự động bật nút Thêm nhãn AI (đa ngôn ngữ VI/EN/ID/TH/ES/PT/FR/JA/KO/ZH) trước khi bấm Đăng trong cả hai luồng tạo thước phim."
 }
