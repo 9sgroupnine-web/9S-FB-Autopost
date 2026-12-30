@@ -161,7 +161,7 @@ function createMainWindow(): void {
     minWidth: 1080,
     minHeight: 680,
     show: false,
-    title: '9S FB Studio Poster v3.0.4',
+    title: '9S FB Studio Poster v3.0.5',
     icon: icon.isEmpty() ? undefined : icon,
     backgroundColor: '#131312',
     autoHideMenuBar: true,

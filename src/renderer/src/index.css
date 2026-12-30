@@ -38,24 +38,24 @@ dialog::backdrop {
   box-shadow: inset 0 -1px 0 #33312D, 0 2px 6px rgba(0, 0, 0, 0.35);
 }
 
-/* Compact button utility matching Warm Obsidian design */
+/* High-contrast vibrant button system matching Warm Obsidian dark theme */
 .btn-obs {
-  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#33312D] bg-[#262522] px-2.5 py-1 text-[11px] font-medium text-[#EFECE6] transition hover:border-[#4A4640] hover:bg-[#302E2A] whitespace-nowrap disabled:opacity-50;
+  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#5C574F] bg-[#35332E] px-2.5 py-1 text-[11px] font-medium text-[#F5F2EC] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition hover:border-[#7A7469] hover:bg-[#44413A] hover:text-white active:translate-y-[0.5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F0936E] focus-visible:ring-offset-1 focus-visible:ring-offset-[#131312] whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45;
 }
 .btn-obs-primary {
-  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#DE6B3F] bg-[#DE6B3F] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:border-[#EA7E54] hover:bg-[#EA7E54] whitespace-nowrap disabled:opacity-50;
+  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#F28256] bg-[#D85525] px-2.5 py-1 text-[11px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] transition hover:border-[#F8A07D] hover:bg-[#E86636] active:translate-y-[0.5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F8A07D] focus-visible:ring-offset-1 focus-visible:ring-offset-[#131312] whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45;
 }
 .btn-obs-sage {
-  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#265043] bg-[#173028] px-2.5 py-1 text-[11px] font-medium text-[#4DB896] transition hover:bg-[#1F4036] whitespace-nowrap disabled:opacity-50;
+  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#2AB385] bg-[#127A56] px-2.5 py-1 text-[11px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition hover:border-[#49CF9F] hover:bg-[#179469] active:translate-y-[0.5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#49CF9F] focus-visible:ring-offset-1 focus-visible:ring-offset-[#131312] whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45;
 }
 .btn-obs-amber {
-  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#543D1E] bg-[#332615] px-2.5 py-1 text-[11px] font-medium text-[#E5A94C] transition hover:bg-[#42311A] whitespace-nowrap disabled:opacity-50;
+  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#F5B756] bg-[#E09124] px-2.5 py-1 text-[11px] font-semibold text-[#14120F] shadow-[inset_0_1px_0_rgba(255,255,255,0.28)] transition hover:border-[#FAD088] hover:bg-[#F0A336] active:translate-y-[0.5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAD088] focus-visible:ring-offset-1 focus-visible:ring-offset-[#131312] whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45;
 }
 .btn-obs-brick {
-  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#5A2B2B] bg-[#361C1C] px-2.5 py-1 text-[11px] font-medium text-[#E06262] transition hover:bg-[#472222] whitespace-nowrap disabled:opacity-50;
+  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#E85B5B] bg-[#C53030] px-2.5 py-1 text-[11px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition hover:border-[#F28080] hover:bg-[#DC3D3D] active:translate-y-[0.5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F28080] focus-visible:ring-offset-1 focus-visible:ring-offset-[#131312] whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45;
 }
 .btn-obs-steel {
-  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#2D4059] bg-[#1C2736] px-2.5 py-1 text-[11px] font-medium text-[#80A9DE] transition hover:bg-[#243347] whitespace-nowrap disabled:opacity-50;
+  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#5B91FA] bg-[#1D5FD6] px-2.5 py-1 text-[11px] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] transition hover:border-[#85AEFC] hover:bg-[#2B70EB] active:translate-y-[0.5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#85AEFC] focus-visible:ring-offset-1 focus-visible:ring-offset-[#131312] whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45;
 }
 .input-obs {
   @apply rounded-md border border-[#33312D] bg-[#161614] px-2.5 py-1.5 text-xs text-[#EFECE6] placeholder-[#757169] focus:border-[#DE6B3F] focus:outline-none;
