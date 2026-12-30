@@ -1,4 +1,4 @@
 {
-  "version": "3.0.5",
-  "note": "9S FB Studio Poster v3.0.5: thiết kế lại toàn bộ màu sắc nút bấm nổi bật, độ tương phản cao (đạt chuẩn WCAG AA/AAA) trên nền tối Warm Obsidian, giữ nguyên tất cả tính năng v3.0.3–v3.0.4."
+  "version": "3.0.6",
+  "note": "9S FB Studio Poster v3.0.6: tích hợp tự động cập nhật trực tiếp ngay trong ứng dụng (electron-updater + hộp thoại tiến độ tải & cài đặt tự động khởi động lại), không cần tải thủ công mỗi lần có bản mới."
 }

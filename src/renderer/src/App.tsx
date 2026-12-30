@@ -44,6 +44,8 @@ import {
   ReelsViewerModal,
   ViaReportModal
 } from './components/ViaModals'
+import { UpdateModal } from './components/UpdateModal'
+import type { UpdaterStatus } from '../../preload/index.d'
 
 type PageFilter = 'all' | 'alive' | 'view_only' | 'viral' | 'reach' | 'dead' | 'zero'
 type PageSort = 'sheet' | 'max_view' | 'oldest'
@@ -121,6 +123,21 @@ export default function App(): React.JSX.Element {
   const [blocklistOpen, setBlocklistOpen] = useState(false)
   const [proxyTestOpen, setProxyTestOpen] = useState(false)
   const [reelsPage, setReelsPage] = useState<PosterPageRow | null>(null)
+  const [updateOpen, setUpdateOpen] = useState(false)
+  const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatus>({
+    phase: 'idle',
+    currentVersion: '3.0.6',
+    availableVersion: null,
+    releaseNotes: null,
+    releaseDate: null,
+    releaseUrl: 'https://github.com/9sgroupnine-web/9S-FB-Autopost/releases',
+    percent: 0,
+    transferredBytes: 0,
+    totalBytes: 0,
+    bytesPerSecond: 0,
+    error: null,
+    autoInstallAfterDownload: true
+  })
 
   const [toast, setToast] = useState<{ msg: string; type: 'ok' | 'err' } | null>(null)
 
@@ -128,6 +145,33 @@ export default function App(): React.JSX.Element {
     setToast({ msg, type })
     setTimeout(() => setToast((p) => (p?.msg === msg ? null : p)), 4500)
   }, [])
+
+  useEffect(() => {
+    let disposed = false
+    let prevPhase: UpdaterStatus['phase'] = 'idle'
+    if (!window.desktop?.getUpdaterStatus) return
+    void window.desktop
+      .getUpdaterStatus()
+      .then((st) => {
+        if (!disposed && st) {
+          prevPhase = st.phase
+          setUpdaterStatus(st)
+        }
+      })
+      .catch(() => {})
+    const unsubscribe = window.desktop.onUpdaterStatusChanged((st) => {
+      if (disposed || !st) return
+      setUpdaterStatus(st)
+      if (st.phase === 'available' && prevPhase !== 'available' && st.availableVersion) {
+        notify(`Có bản cập nhật mới v${st.availableVersion} — bấm "Có v${st.availableVersion}" ở góc phải để cập nhật trực tiếp!`)
+      }
+      prevPhase = st.phase
+    })
+    return () => {
+      disposed = true
+      unsubscribe?.()
+    }
+  }, [notify])
 
   const loadPagesForVia = useCallback(async (viaName: string) => {
     if (!viaName) {
@@ -382,7 +426,7 @@ export default function App(): React.JSX.Element {
               <span className="truncate text-sm font-bold tracking-tight text-white">
                 9S FB Studio Poster
               </span>
-              <Pill tone="copper">v3.0.5</Pill>
+              <Pill tone="copper">v{updaterStatus.currentVersion || '3.0.6'}</Pill>
               <Pill tone={serverReady ? 'sage' : 'brick'}>
                 {serverReady ? '● Core Ready' : '○ Connecting...'}
               </Pill>
@@ -481,22 +525,47 @@ export default function App(): React.JSX.Element {
           </button>
           <button
             type="button"
-            className="btn-obs"
-            onClick={async () => {
-              try {
-                const r = await posterApi.checkUpdate()
-                if (r.hasUpdate) {
-                  notify(`Có bản mới v${r.latestVersion}!`)
-                  await window.desktop.openUrl(r.releaseUrl)
-                } else {
-                  notify(`Đang dùng bản mới nhất v${r.currentVersion}.`)
-                }
-              } catch (e) {
-                notify(e instanceof Error ? e.message : String(e), 'err')
+            className={
+              updaterStatus.phase === 'available'
+                ? 'btn-obs-primary'
+                : updaterStatus.phase === 'downloaded'
+                  ? 'btn-obs-sage'
+                  : updaterStatus.phase === 'downloading' || updaterStatus.phase === 'checking'
+                    ? 'btn-obs-steel'
+                    : 'btn-obs'
+            }
+            onClick={() => {
+              setUpdateOpen(true)
+              if (
+                updaterStatus.phase === 'idle' ||
+                updaterStatus.phase === 'not-available' ||
+                updaterStatus.phase === 'error'
+              ) {
+                void window.desktop?.checkForUpdate()
               }
             }}
           >
-            <RefreshCw className="h-3 w-3" /> Cập nhật
+            {updaterStatus.phase === 'checking' ? (
+              <>
+                <RefreshCw className="h-3 w-3 animate-spin" /> Đang kiểm tra
+              </>
+            ) : updaterStatus.phase === 'available' ? (
+              <>
+                <Download className="h-3 w-3" /> Có v{updaterStatus.availableVersion}
+              </>
+            ) : updaterStatus.phase === 'downloading' ? (
+              <>
+                <Download className="h-3 w-3" /> Tải {Math.round(updaterStatus.percent || 0)}%
+              </>
+            ) : updaterStatus.phase === 'downloaded' ? (
+              <>
+                <RefreshCw className="h-3 w-3" /> Cài v{updaterStatus.availableVersion}
+              </>
+            ) : (
+              <>
+                <RefreshCw className="h-3 w-3" /> Cập nhật
+              </>
+            )}
           </button>
         </div>
       </header>
@@ -1169,6 +1238,33 @@ export default function App(): React.JSX.Element {
         open={proxyTestOpen}
         onClose={() => setProxyTestOpen(false)}
         onNotify={notify}
+      />
+      <UpdateModal
+        open={updateOpen}
+        onClose={() => setUpdateOpen(false)}
+        status={updaterStatus}
+        hasRunningVia={anyRunning}
+        onCheck={async () => {
+          try {
+            await window.desktop?.checkForUpdate()
+          } catch (e) {
+            notify(e instanceof Error ? e.message : String(e), 'err')
+          }
+        }}
+        onDownload={async (autoInstall) => {
+          try {
+            await window.desktop?.downloadUpdate(autoInstall)
+          } catch (e) {
+            notify(e instanceof Error ? e.message : String(e), 'err')
+          }
+        }}
+        onInstall={async () => {
+          try {
+            await window.desktop?.quitAndInstallUpdate()
+          } catch (e) {
+            notify(e instanceof Error ? e.message : String(e), 'err')
+          }
+        }}
       />
 
       {toast && (

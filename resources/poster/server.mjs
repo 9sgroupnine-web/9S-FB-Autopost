@@ -56,7 +56,7 @@ const PORT = Number(process.env.PORT || 3456);
 const UI_FILE = path.join(__dirname, 'ui', 'index.html');
 const CONFIG_FILE = path.join(POSTER_DIR, 'config.json');
 const VERSION_FILE = path.join(__dirname, 'version.json');
-const DEFAULT_UPDATE_URL = 'https://raw.githubusercontent.com/nghieptaro-hub/nghieptaro/main/fb-reel-poster';
+const DEFAULT_UPDATE_URL = 'https://raw.githubusercontent.com/9sgroupnine-web/9S-FB-Autopost/main/resources/poster';
 const ALLOWED_UPDATE_FILES = [
   'post_reels.mjs',
   'poster_core.mjs',

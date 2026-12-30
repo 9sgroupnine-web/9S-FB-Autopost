@@ -1,6 +1,6 @@
 {
   "name": "9s-fb-autopost",
-  "version": "3.0.5",
+  "version": "3.0.6",
   "description": "9S FB Studio Poster - Powered by fb-reel-poster core (poster_core.mjs, post_reels.mjs, server.mjs) inside a custom Warm Obsidian 2-column Electron UI",
   "main": "./out/main/index.js",
   "author": "9sgroupnine-web",
@@ -26,6 +26,7 @@
     "@electron-toolkit/utils": "^4.0.0",
     "clsx": "^2.1.1",
     "csv-parse": "^7.0.3",
+    "electron-updater": "^6.8.11",
     "lucide-react": "^1.52.0",
     "playwright-core": "^1.52.0",
     "socks": "^2.8.7",

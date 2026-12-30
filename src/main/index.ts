@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from 'child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
+import { initAutoUpdater, stopAutoUpdaterTimers } from './updater'
 
 const POSTER_PORT = Number(process.env.POSTER_PORT || 3456)
 const API_BASE = `http://127.0.0.1:${POSTER_PORT}`
@@ -161,7 +162,7 @@ function createMainWindow(): void {
     minWidth: 1080,
     minHeight: 680,
     show: false,
-    title: '9S FB Studio Poster v3.0.5',
+    title: `9S FB Studio Poster v${app.getVersion() || '3.0.6'}`,
     icon: icon.isEmpty() ? undefined : icon,
     backgroundColor: '#131312',
     autoHideMenuBar: true,
@@ -246,6 +247,27 @@ app.whenReady().then(async () => {
   await startEmbeddedPosterServer()
   createMainWindow()
   createTray()
+  initAutoUpdater({
+    getMainWindow: () => mainWindow,
+    markInstallingUpdate: () => {
+      isQuitting = true
+    },
+    prepareBeforeUpdateInstall: async () => {
+      try {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), 2500)
+        await fetch(`${API_BASE}/api/poster/stop-all`, {
+          method: 'POST',
+          signal: controller.signal
+        }).catch(() => {})
+        clearTimeout(timer)
+      } catch {
+        // ignore if server is already stopped
+      }
+      stopEmbeddedPosterServer()
+      await new Promise((r) => setTimeout(r, 450))
+    }
+  })
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow()
@@ -255,5 +277,6 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true
+  stopAutoUpdaterTimers()
   stopEmbeddedPosterServer()
 })
