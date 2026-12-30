@@ -44,8 +44,20 @@ jobs:
       - name: Build Application Bundle
         run: npm run build
 
-      - name: Package & Publish Installer to GitHub Releases
+      - name: Package Windows Installer
+        run: npx electron-builder --win --publish never
+
+      - name: Publish GitHub Release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          npx electron-builder --win --publish always
+          $tag = "${{ github.ref_name }}"
+          if (-not $tag -or $tag -eq "main") { exit 0 }
+          $assets = Get-ChildItem "dist" -File | Where-Object {
+            ($_.Name -like "*.exe" -or $_.Name -like "*.blockmap" -or $_.Name -eq "latest.yml") -and ($_.Name -notlike "*__uninstaller*")
+          } | ForEach-Object { $_.FullName }
+          $ghArgs = @("release", "create", $tag) + $assets + @("--title", "9S FB Autopost $tag", "--generate-notes")
+          if ("${{ inputs.draft }}" -eq "true") { $ghArgs += "--draft" }
+          & gh @ghArgs
+
