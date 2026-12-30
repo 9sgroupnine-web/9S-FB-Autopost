@@ -4,6 +4,7 @@ import type {
   ChromeProfile,
   CreatePageInput,
   CreatePageResult,
+  ExchangeStatus,
   FanpageRecord,
   ImportSummary,
   PageReelRecord,
@@ -15,28 +16,51 @@ import type {
   QueueItemInput,
   ScanPagesResult,
   ScheduleMode,
-  SchedulerState
+  SchedulerState,
+  UpdateCheckResult,
+  ViaRunState
 } from '../shared/types'
 
 export interface RendererApi {
   getSettings(): Promise<AppSettings>
   updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>
+  checkUpdate(): Promise<UpdateCheckResult>
   pickFile(filters?: { name: string; extensions: string[] }[]): Promise<string | null>
   pickFolder(): Promise<string | null>
   openUrl(url: string): Promise<void>
+  openPath(targetPath: string): Promise<string>
   readScreenshotDataUrl(filePath: string): Promise<string | null>
+  getExchangeStatus(): Promise<ExchangeStatus>
+  openPosterDir(): Promise<string>
+  openExchangeDir(): Promise<string>
+  importStudioPack(profileId?: number | null): Promise<ImportSummary>
+  importExchangeFile(payload: { filePath: string; profileId?: number | null }): Promise<ImportSummary>
+  exportStudioReport(): Promise<string>
+  downloadReportJson(): Promise<string | null>
   listProfiles(): Promise<ChromeProfile[]>
   saveProfile(input: ProfileInput): Promise<ChromeProfile>
   deleteProfile(id: number): Promise<boolean>
   testProxy(payload: { profileId?: number; proxyRaw: string }): Promise<ProxyTestResult>
   openLogin(profileId: number): Promise<boolean>
+  importCookies(payload: {
+    profileId: number
+    rawCookies: string
+  }): Promise<{ ok: boolean; cookieCount: number; loggedIn: boolean; message: string }>
+  setExtension(payload: { profileId: number; extensionDir: string }): Promise<ChromeProfile | null>
   closeChrome(profileId: number): Promise<boolean>
+  getViaRunStates(): Promise<Record<number, ViaRunState>>
+  checkVias(profileIds: number[]): Promise<boolean>
+  runSheetVias(profileIds: number[]): Promise<boolean>
+  stopVia(profileId: number): Promise<boolean>
+  stopAllVias(): Promise<boolean>
+  onViaRunStates(callback: (states: Record<number, ViaRunState>) => void): () => void
   listFanpages(includeBlocked?: boolean): Promise<FanpageRecord[]>
   addManualFanpage(payload: {
     url: string
     name?: string
     profileId?: number | null
   }): Promise<{ record: FanpageRecord | null; action: string }>
+  pastePageList(payload: { rawText: string; profileId: number | null }): Promise<ScanPagesResult>
   setFanpageBlocked(payload: {
     id: number
     blocked: boolean
@@ -47,6 +71,8 @@ export interface RendererApi {
     profileId: number | null
   }): Promise<FanpageRecord | null>
   deleteFanpage(id: number): Promise<boolean>
+  deleteFanpages(ids: number[]): Promise<number>
+  deleteDeadOrZeroPages(profileId: number | null): Promise<number>
   scanPagesFromProfile(profileId: number): Promise<ScanPagesResult>
   scanPagesFromSheetUrl(payload: {
     sheetUrl: string
@@ -98,8 +124,8 @@ export interface RendererApi {
   stopScheduler(): Promise<SchedulerState>
   resumeCheckpoint(): Promise<SchedulerState>
   onSchedulerState(callback: (state: SchedulerState) => void): () => void
-  listLogs(limit?: number): Promise<AppLog[]>
-  clearLogs(): Promise<boolean>
+  listLogs(payload?: number | { limit?: number; profileId?: number | null }): Promise<AppLog[]>
+  clearLogs(profileId?: number | null): Promise<boolean>
 }
 
 declare global {

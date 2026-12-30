@@ -14,6 +14,17 @@ export function formatNumber(n: number | null | undefined): string {
   return n.toLocaleString('vi-VN')
 }
 
+export function formatHoursAgo(iso: string | null | undefined): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (!Number.isFinite(d.getTime())) return '—'
+  const hours = (Date.now() - d.getTime()) / 3_600_000
+  if (hours < 0.05) return 'Vừa đăng'
+  if (hours < 1) return `${Math.max(1, Math.round(hours * 60))}p`
+  if (hours < 72) return `${hours.toFixed(1)}h`
+  return `${Math.round(hours / 24)}d`
+}
+
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '—'
   const d = new Date(iso)
@@ -27,39 +38,25 @@ export function formatDateTime(iso: string | null | undefined): string {
   })
 }
 
-export function formatRelativeTime(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (!Number.isFinite(d.getTime())) return iso
-  const diffMin = Math.floor((Date.now() - d.getTime()) / 60_000)
-  if (diffMin < 1) return 'Vừa xong'
-  if (diffMin < 60) return `${diffMin} phút trước`
-  const diffH = Math.floor(diffMin / 60)
-  if (diffH < 24) return `${diffH} giờ trước`
-  const diffD = Math.floor(diffH / 24)
-  if (diffD < 30) return `${diffD} ngày trước`
-  return formatDateTime(iso)
-}
-
-export function Badge({
+export function Pill({
   children,
-  tone = 'slate'
+  tone = 'muted'
 }: {
   children: React.ReactNode
-  tone?: 'slate' | 'blue' | 'green' | 'amber' | 'red' | 'purple'
+  tone?: 'muted' | 'sage' | 'amber' | 'brick' | 'steel' | 'copper'
 }): React.JSX.Element {
   const styles: Record<string, string> = {
-    slate: 'bg-slate-800 text-slate-300 border-slate-700',
-    blue: 'bg-blue-950/70 text-blue-300 border-blue-800/70',
-    green: 'bg-emerald-950/70 text-emerald-300 border-emerald-800/70',
-    amber: 'bg-amber-950/70 text-amber-300 border-amber-800/70',
-    red: 'bg-rose-950/70 text-rose-300 border-rose-800/70',
-    purple: 'bg-purple-950/70 text-purple-300 border-purple-800/70'
+    muted: 'bg-[#282724] text-[#9A968E] border-[#3A3833]',
+    sage: 'bg-[#173028] text-[#4DB896] border-[#265043]',
+    amber: 'bg-[#332615] text-[#E5A94C] border-[#543D1E]',
+    brick: 'bg-[#361C1C] text-[#E06262] border-[#5A2B2B]',
+    steel: 'bg-[#1C2736] text-[#80A9DE] border-[#2D4059]',
+    copper: 'bg-[#362119] text-[#F0936E] border-[#5E3424]'
   }
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap',
+        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap',
         styles[tone]
       )}
     >
@@ -68,15 +65,11 @@ export function Badge({
   )
 }
 
-/**
- * Native <dialog> modal adhering to Modern Web Guidance (built-in top layer,
- * Esc dismissal, inert backdrop, focus return — no manual role="dialog" or focus trap).
- */
 export function NativeModal({
   open,
   title,
   onClose,
-  maxWidthClass = 'max-w-xl',
+  maxWidthClass = 'max-w-lg',
   children
 }: {
   open: boolean
@@ -108,24 +101,24 @@ export function NativeModal({
       }}
       {...({ closedby: 'any' } as Record<string, string>)}
       className={cn(
-        'w-[94vw] rounded-xl border border-slate-700 bg-slate-900 p-0 text-slate-100 shadow-2xl',
+        'w-[94vw] rounded-xl border border-[#423F39] bg-[#201F1D] p-0 text-[#EFECE6] shadow-2xl',
         maxWidthClass
       )}
     >
-      <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
-        <h2 id={headingId} className="text-base font-semibold text-white">
+      <div className="flex items-center justify-between border-b border-[#33312D] bg-[#1B1A18] px-4 py-3">
+        <h2 id={headingId} className="text-sm font-bold text-[#EFECE6]">
           {title}
         </h2>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Đóng hộp thoại"
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+          aria-label="Đóng"
+          className="rounded-md p-1 text-[#9A968E] hover:bg-[#2C2A27] hover:text-white"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
-      <div className="max-h-[80vh] overflow-y-auto p-5">{children}</div>
+      <div className="max-h-[82vh] overflow-y-auto p-4">{children}</div>
     </dialog>
   )
 }

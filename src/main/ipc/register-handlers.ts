@@ -1,5 +1,5 @@
-import { dialog, ipcMain, shell, type BrowserWindow } from 'electron'
-import { existsSync, readFileSync } from 'fs'
+import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import type {
   AppSettings,
   CreatePageInput,
@@ -10,6 +10,7 @@ import type {
 import type { AppDatabase } from '../database'
 import type { ChromeManager } from '../services/chrome-manager'
 import type { QueueScheduler } from '../services/scheduler'
+import type { ViaRunnerManager } from '../services/via-runner'
 import { testProxyConnection } from '../services/proxy-relay'
 import {
   importRowsIntoDatabase,
@@ -22,18 +23,29 @@ import {
   scanPageStatsAndReels,
   scanPagesFromProfile
 } from '../services/page-service'
+import { parsePastedPageLines } from '../services/cookie-parser'
+import {
+  buildExchangeReportPayload,
+  checkLatestGitHubRelease,
+  exportReportToExchangeDir,
+  getExchangeStatus,
+  importContentPackFile
+} from '../services/exchange-service'
 
 export function registerIpcHandlers(
   db: AppDatabase,
   chromeManager: ChromeManager,
   scheduler: QueueScheduler,
+  viaRunner: ViaRunnerManager,
+  posterDataDir: string,
   getMainWindow: () => BrowserWindow | null
 ): void {
-  // ==================== SETTINGS ====================
+  // ==================== SETTINGS & APP ====================
   ipcMain.handle('settings:get', () => db.getSettings())
   ipcMain.handle('settings:update', (_e, patch: Partial<AppSettings>) => db.updateSettings(patch))
+  ipcMain.handle('app:checkUpdate', () => checkLatestGitHubRelease(app.getVersion() || '2.0.0'))
 
-  // ==================== DIALOGS / FILE HELPERS ====================
+  // ==================== DIALOGS / SHELL ====================
   ipcMain.handle('dialog:pickFile', async (_e, filters?: { name: string; extensions: string[] }[]) => {
     const win = getMainWindow()
     const opts = {
@@ -57,16 +69,66 @@ export function registerIpcHandlers(
     }
   })
 
+  ipcMain.handle('shell:openPath', async (_e, targetPath: string) => {
+    if (!targetPath) return ''
+    if (!existsSync(targetPath)) {
+      mkdirSync(targetPath, { recursive: true })
+    }
+    return shell.openPath(targetPath)
+  })
+
   ipcMain.handle('screenshot:readDataUrl', (_e, filePath: string) => {
     if (!filePath || !existsSync(filePath)) return null
     const buf = readFileSync(filePath)
     return `data:image/png;base64,${buf.toString('base64')}`
   })
 
-  // ==================== CHROME PROFILES & PROXY ====================
+  // ==================== EXCHANGE (REEL STUDIO) ====================
+  ipcMain.handle('exchange:getStatus', () => getExchangeStatus(db, posterDataDir))
+  ipcMain.handle('exchange:openPosterDir', async () => {
+    if (!existsSync(posterDataDir)) mkdirSync(posterDataDir, { recursive: true })
+    await shell.openPath(posterDataDir)
+    return posterDataDir
+  })
+  ipcMain.handle('exchange:openExchangeDir', async () => {
+    const st = getExchangeStatus(db, posterDataDir)
+    if (!existsSync(st.exchangeDir)) mkdirSync(st.exchangeDir, { recursive: true })
+    await shell.openPath(st.exchangeDir)
+    return st.exchangeDir
+  })
+  ipcMain.handle('exchange:importStudio', (_e, profileId?: number | null) => {
+    const st = getExchangeStatus(db, posterDataDir)
+    const summary = importContentPackFile(db, st.contentPackPath, profileId ?? null)
+    db.addLog('success', 'exchange', `Nạp từ Reel Studio: +${summary.imported} bài, trùng ${summary.skippedDuplicate}.`)
+    return summary
+  })
+  ipcMain.handle('exchange:importFile', (_e, payload: { filePath: string; profileId?: number | null }) => {
+    const summary = importContentPackFile(db, payload.filePath, payload.profileId ?? null)
+    db.addLog('success', 'exchange', `Nạp JSON/CSV: +${summary.imported} bài, trùng ${summary.skippedDuplicate}.`)
+    return summary
+  })
+  ipcMain.handle('exchange:exportStudio', () => {
+    const outPath = exportReportToExchangeDir(db, posterDataDir)
+    db.addLog('success', 'exchange', `Đã xuất báo cáo về Studio: ${outPath}`)
+    return outPath
+  })
+  ipcMain.handle('exchange:downloadJson', async () => {
+    const win = getMainWindow()
+    const opts = {
+      defaultPath: `9s-fb-report-${new Date().toISOString().slice(0, 10)}.json`,
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    }
+    const res = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts)
+    if (res.canceled || !res.filePath) return null
+    writeFileSync(res.filePath, JSON.stringify(buildExchangeReportPayload(db), null, 2), 'utf8')
+    return res.filePath
+  })
+
+  // ==================== CHROME PROFILES (VIAs) ====================
   ipcMain.handle('profiles:list', () => db.listProfiles())
   ipcMain.handle('profiles:save', (_e, input: ProfileInput) => db.saveProfile(input))
   ipcMain.handle('profiles:delete', async (_e, id: number) => {
+    viaRunner.stopVia(id)
     await chromeManager.closeSession(id).catch(() => {})
     db.deleteProfile(id)
     return true
@@ -84,12 +146,53 @@ export function registerIpcHandlers(
   })
   ipcMain.handle('profiles:openLogin', async (_e, profileId: number) => {
     const profile = db.getProfile(profileId)
-    if (!profile) throw new Error('Không tìm thấy Chrome Profile')
+    if (!profile) throw new Error('Không tìm thấy VIA')
     await chromeManager.openForManualLogin(profile)
     return true
   })
+  ipcMain.handle('profiles:importCookies', async (_e, payload: { profileId: number; rawCookies: string }) => {
+    const profile = db.getProfile(payload.profileId)
+    if (!profile) throw new Error('Không tìm thấy VIA')
+    return chromeManager.importCookiesAndVerify(profile, payload.rawCookies)
+  })
+  ipcMain.handle('profiles:setExtension', (_e, payload: { profileId: number; extensionDir: string }) => {
+    db.updateProfileRuntime(payload.profileId, { extensionDir: payload.extensionDir.trim() })
+    db.addLog(
+      'info',
+      'ext',
+      payload.extensionDir.trim()
+        ? `Đã gắn thư mục Extension cho VIA #${payload.profileId}: ${payload.extensionDir.trim()}`
+        : `Đã gỡ Extension của VIA #${payload.profileId}`,
+      { profileId: payload.profileId }
+    )
+    return db.getProfile(payload.profileId)
+  })
   ipcMain.handle('profiles:closeChrome', async (_e, profileId: number) => {
     await chromeManager.closeSession(profileId)
+    return true
+  })
+
+  // ==================== VIA PARALLEL RUNNER ====================
+  ipcMain.handle('viaRunner:getStates', () => viaRunner.getStates())
+  ipcMain.handle('viaRunner:checkMany', (_e, profileIds: number[]) => {
+    for (const id of profileIds) {
+      void viaRunner.checkViaPages(id)
+    }
+    return true
+  })
+  ipcMain.handle('viaRunner:runSheetMany', (_e, profileIds: number[]) => {
+    for (const id of profileIds) {
+      void viaRunner.runViaSheet(id)
+    }
+    return true
+  })
+  ipcMain.handle('viaRunner:stop', (_e, profileId: number) => {
+    viaRunner.stopVia(profileId)
+    return true
+  })
+  ipcMain.handle('viaRunner:stopAll', () => {
+    viaRunner.stopAll()
+    scheduler.stop()
     return true
   })
 
@@ -97,6 +200,33 @@ export function registerIpcHandlers(
   ipcMain.handle('fanpages:list', (_e, includeBlocked = true) => db.listFanpages(includeBlocked))
   ipcMain.handle('fanpages:addManual', (_e, payload: { url: string; name?: string; profileId?: number | null }) => {
     return db.upsertFanpage({ url: payload.url, name: payload.name, profileId: payload.profileId, source: 'manual' }, false)
+  })
+  ipcMain.handle('fanpages:pasteList', (_e, payload: { rawText: string; profileId: number | null }) => {
+    const parsed = parsePastedPageLines(payload.rawText)
+    let added = 0
+    let updated = 0
+    let skippedBlocked = 0
+    let order = db.listFanpages(true).length
+    for (const item of parsed) {
+      order++
+      const up = db.upsertFanpage(
+        {
+          url: item.url,
+          name: item.name || undefined,
+          profileId: payload.profileId,
+          source: 'pasted',
+          sheetOrder: order
+        },
+        true
+      )
+      if (up.action === 'added') added++
+      else if (up.action === 'updated') updated++
+      else skippedBlocked++
+    }
+    db.addLog('success', 'pages', `Dán list Page: tìm thấy ${parsed.length}, +${added} mới, ${updated} cập nhật, bỏ qua ${skippedBlocked} Page đã chặn.`, {
+      profileId: payload.profileId
+    })
+    return { found: parsed.length, added, updated, skippedBlocked, errors: [] }
   })
   ipcMain.handle('fanpages:setBlocked', (_e, payload: { id: number; blocked: boolean; reason?: string }) => {
     const updated = db.setFanpageBlocked(payload.id, payload.blocked, payload.reason || '')
@@ -114,6 +244,10 @@ export function registerIpcHandlers(
     db.deleteFanpage(id)
     return true
   })
+  ipcMain.handle('fanpages:deleteMany', (_e, ids: number[]) => db.deleteFanpages(ids))
+  ipcMain.handle('fanpages:deleteDeadOrZero', (_e, profileId: number | null) =>
+    db.deleteDeadOrZeroViewPages(profileId)
+  )
   ipcMain.handle('fanpages:scanFromProfile', async (_e, profileId: number) => {
     return scanPagesFromProfile(db, chromeManager, profileId)
   })
@@ -123,7 +257,8 @@ export function registerIpcHandlers(
     db.addLog(
       'success',
       'pages',
-      `Quét Page từ Trang tính: tìm thấy ${res.found}, thêm ${res.added}, cập nhật ${res.updated}, bỏ qua ${res.skippedBlocked} Page đã chặn.`
+      `Quét Page từ Trang tính: tìm thấy ${res.found}, thêm ${res.added}, cập nhật ${res.updated}, bỏ qua ${res.skippedBlocked} Page đã chặn.`,
+      { profileId: payload.profileId ?? null }
     )
     return res
   })
@@ -133,7 +268,8 @@ export function registerIpcHandlers(
     db.addLog(
       'success',
       'pages',
-      `Quét Page từ file: tìm thấy ${res.found}, thêm ${res.added}, cập nhật ${res.updated}, bỏ qua ${res.skippedBlocked} Page đã chặn.`
+      `Quét Page từ file: tìm thấy ${res.found}, thêm ${res.added}, cập nhật ${res.updated}, bỏ qua ${res.skippedBlocked} Page đã chặn.`,
+      { profileId: payload.profileId ?? null }
     )
     return res
   })
@@ -150,7 +286,7 @@ export function registerIpcHandlers(
     return db.listSnapshotsByFanpage(payload.fanpageId, payload.postId)
   })
 
-  // ==================== QUEUE & 4-COL IMPORT ====================
+  // ==================== QUEUE & VERIFY COMMENT ====================
   ipcMain.handle('queue:list', () => db.listQueueItems())
   ipcMain.handle('queue:add', (_e, input: QueueItemInput) => db.enqueueItem(input))
   ipcMain.handle('queue:update', (_e, payload: { id: number; patch: Record<string, unknown> }) => {
@@ -162,10 +298,7 @@ export function registerIpcHandlers(
   })
   ipcMain.handle(
     'queue:bulkSchedule',
-    (
-      _e,
-      payload: { ids: number[]; scheduleMode: ScheduleMode; startTimeIso: string; intervalMinutes: number }
-    ) => {
+    (_e, payload: { ids: number[]; scheduleMode: ScheduleMode; startTimeIso: string; intervalMinutes: number }) => {
       return db.bulkScheduleQueueItems(
         payload.ids,
         payload.scheduleMode,
@@ -176,29 +309,17 @@ export function registerIpcHandlers(
   )
   ipcMain.handle('queue:importSheetUrl', async (_e, payload: { sheetUrl: string; scheduleMode?: ScheduleMode; profileId?: number | null }) => {
     const rows = await loadRowsFromGoogleSheetCsv(payload.sheetUrl)
-    const summary = importRowsIntoDatabase(db, rows, {
+    return importRowsIntoDatabase(db, rows, {
       scheduleMode: payload.scheduleMode,
       profileId: payload.profileId
     })
-    db.addLog(
-      'success',
-      'import',
-      `Import Google Sheets: thêm ${summary.imported}, trùng ${summary.skippedDuplicate}, lỗi ${summary.skippedInvalid}, Page mới ${summary.discoveredPages}, bỏ qua Page chặn ${summary.skippedBlockedPages}.`
-    )
-    return summary
   })
   ipcMain.handle('queue:importFile', (_e, payload: { filePath: string; scheduleMode?: ScheduleMode; profileId?: number | null }) => {
     const rows = loadRowsFromLocalFile(payload.filePath)
-    const summary = importRowsIntoDatabase(db, rows, {
+    return importRowsIntoDatabase(db, rows, {
       scheduleMode: payload.scheduleMode,
       profileId: payload.profileId
     })
-    db.addLog(
-      'success',
-      'import',
-      `Import file: thêm ${summary.imported}, trùng ${summary.skippedDuplicate}, lỗi ${summary.skippedInvalid}, Page mới ${summary.discoveredPages}, bỏ qua Page chặn ${summary.skippedBlockedPages}.`
-    )
-    return summary
   })
   ipcMain.handle('queue:runSingleNow', async (_e, id: number) => {
     await scheduler.runSingleItemNow(id)
@@ -224,9 +345,12 @@ export function registerIpcHandlers(
   })
 
   // ==================== LOGS ====================
-  ipcMain.handle('logs:list', (_e, limit = 300) => db.listLogs(limit))
-  ipcMain.handle('logs:clear', () => {
-    db.clearLogs()
+  ipcMain.handle('logs:list', (_e, payload?: number | { limit?: number; profileId?: number | null }) => {
+    if (typeof payload === 'number') return db.listLogs(payload)
+    return db.listLogs(payload?.limit ?? 300, payload?.profileId ?? null)
+  })
+  ipcMain.handle('logs:clear', (_e, profileId?: number | null) => {
+    db.clearLogs(profileId ?? null)
     return true
   })
 }

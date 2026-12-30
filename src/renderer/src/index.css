@@ -2,18 +2,28 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Scroll containment for native modal dialogs per Modern Web Guidance */
+:root {
+  color-scheme: dark;
+}
+
+body {
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background: #131312;
+  color: #efece6;
+}
+
+/* Native dialog scroll containment per Modern Web Guidance */
 dialog:modal {
   overscroll-behavior: contain;
 }
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background: rgba(2, 6, 23, 0.72);
-  backdrop-filter: blur(2px);
+  background: rgba(0, 0, 0, 0.64);
+  backdrop-filter: blur(3px);
 }
 
-/* Sticky responsive table helpers */
+/* Sticky table headers */
 .table-wrapper {
   overflow: auto;
   max-inline-size: 100%;
@@ -22,7 +32,30 @@ dialog::backdrop {
 .table-wrapper thead th {
   position: sticky;
   inset-block-start: 0;
-  z-index: 1;
+  z-index: 2;
+}
+
+/* Compact button utility matching Warm Obsidian design */
+.btn-obs {
+  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#33312D] bg-[#262522] px-2.5 py-1 text-[11px] font-medium text-[#EFECE6] transition hover:border-[#4A4640] hover:bg-[#302E2A] whitespace-nowrap disabled:opacity-50;
+}
+.btn-obs-primary {
+  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#DE6B3F] bg-[#DE6B3F] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:border-[#EA7E54] hover:bg-[#EA7E54] whitespace-nowrap disabled:opacity-50;
+}
+.btn-obs-sage {
+  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#265043] bg-[#173028] px-2.5 py-1 text-[11px] font-medium text-[#4DB896] transition hover:bg-[#1F4036] whitespace-nowrap disabled:opacity-50;
+}
+.btn-obs-amber {
+  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#543D1E] bg-[#332615] px-2.5 py-1 text-[11px] font-medium text-[#E5A94C] transition hover:bg-[#42311A] whitespace-nowrap disabled:opacity-50;
+}
+.btn-obs-brick {
+  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#5A2B2B] bg-[#361C1C] px-2.5 py-1 text-[11px] font-medium text-[#E06262] transition hover:bg-[#472222] whitespace-nowrap disabled:opacity-50;
+}
+.btn-obs-steel {
+  @apply inline-flex items-center justify-center gap-1 rounded-md border border-[#2D4059] bg-[#1C2736] px-2.5 py-1 text-[11px] font-medium text-[#80A9DE] transition hover:bg-[#243347] whitespace-nowrap disabled:opacity-50;
+}
+.input-obs {
+  @apply rounded-md border border-[#33312D] bg-[#161614] px-2.5 py-1.5 text-xs text-[#EFECE6] placeholder-[#757169] focus:border-[#DE6B3F] focus:outline-none;
 }
 
 ::-webkit-scrollbar {
@@ -30,12 +63,12 @@ dialog::backdrop {
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: #0f172a;
+  background: #161614;
 }
 ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: #3A3833;
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+  background: #4E4B44;
 }

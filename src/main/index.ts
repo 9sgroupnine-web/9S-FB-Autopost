@@ -4,6 +4,7 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { AppDatabase } from './database'
 import { ChromeManager } from './services/chrome-manager'
 import { QueueScheduler } from './services/scheduler'
+import { ViaRunnerManager } from './services/via-runner'
 import { registerIpcHandlers } from './ipc/register-handlers'
 
 let mainWindow: BrowserWindow | null = null
@@ -12,15 +13,23 @@ let isQuitting = false
 let db: AppDatabase | null = null
 let chromeManager: ChromeManager | null = null
 let scheduler: QueueScheduler | null = null
+let viaRunner: ViaRunnerManager | null = null
+
+function getAppIconPath(): string {
+  return join(__dirname, '../../build/icon.png')
+}
 
 function createMainWindow(): void {
+  const icon = nativeImage.createFromPath(getAppIconPath())
   mainWindow = new BrowserWindow({
-    width: 1380,
-    height: 860,
-    minWidth: 1024,
+    width: 1420,
+    height: 880,
+    minWidth: 1060,
     minHeight: 680,
     show: false,
-    title: '9S FB Autopost',
+    title: '9S FB Studio Poster v2.0.0',
+    icon: icon.isEmpty() ? undefined : icon,
+    backgroundColor: '#131312',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -34,7 +43,6 @@ function createMainWindow(): void {
     mainWindow?.show()
   })
 
-  // Keep running in System Tray when enabled for local scheduling
   mainWindow.on('close', (event) => {
     if (!isQuitting && db?.getSettings().keepRunningInTray) {
       event.preventDefault()
@@ -57,26 +65,24 @@ function createMainWindow(): void {
 }
 
 function createTray(): void {
-  const iconPath = join(__dirname, '../../build/icon.png')
-  const img = nativeImage.createFromPath(iconPath)
+  const img = nativeImage.createFromPath(getAppIconPath())
   tray = new Tray(img.isEmpty() ? nativeImage.createEmpty() : img.resize({ width: 16, height: 16 }))
-  tray.setToolTip('9S FB Autopost')
+  tray.setToolTip('9S FB Studio Poster')
 
   const menu = Menu.buildFromTemplate([
     {
-      label: 'Mở 9S FB Autopost',
+      label: 'Mở 9S FB Studio Poster',
       click: () => {
         mainWindow?.show()
         mainWindow?.focus()
       }
     },
     {
-      label: 'Bắt đầu hàng đợi',
-      click: () => scheduler?.start()
-    },
-    {
-      label: 'Tạm dừng hàng đợi',
-      click: () => scheduler?.stop()
+      label: 'Dừng tất cả VIA',
+      click: () => {
+        viaRunner?.stopAll()
+        scheduler?.stop()
+      }
     },
     { type: 'separator' },
     {
@@ -109,8 +115,11 @@ app.whenReady().then(async () => {
   scheduler = new QueueScheduler(db, chromeManager, (state) => {
     mainWindow?.webContents.send('scheduler:state', state)
   })
+  viaRunner = new ViaRunnerManager(db, chromeManager, (states) => {
+    mainWindow?.webContents.send('viaRunner:state', states)
+  })
 
-  registerIpcHandlers(db, chromeManager, scheduler, () => mainWindow)
+  registerIpcHandlers(db, chromeManager, scheduler, viaRunner, dataDir, () => mainWindow)
   createMainWindow()
   createTray()
 
@@ -122,6 +131,7 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', async () => {
   isQuitting = true
+  viaRunner?.stopAll()
   scheduler?.stop()
   await chromeManager?.closeAll().catch(() => {})
   db?.close()

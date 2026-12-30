@@ -182,6 +182,10 @@ export class ChromeManager {
       if (relay) {
         args.push(`--proxy-server=${relay.proxyUrl}`)
       }
+      if (profile.extensionDir && existsSync(profile.extensionDir)) {
+        args.push(`--disable-extensions-except=${profile.extensionDir}`)
+        args.push(`--load-extension=${profile.extensionDir}`)
+      }
       if (options?.minimize) {
         args.push('--window-position=-32000,-32000')
       }
@@ -274,9 +278,49 @@ export class ChromeManager {
         .goto('https://www.facebook.com/', { waitUntil: 'domcontentloaded', timeout: 45_000 })
         .catch(() => {})
     }
-    this.db.addLog('info', 'chrome', `Đã mở Chrome cho profile "${profile.name}" để đăng nhập/kiểm tra.`, {
+    const cp = await this.checkCheckpoint(session.page, profile.id)
+    this.db.updateProfileRuntime(profile.id, {
+      loginState: cp.blocked ? 'not_logged_in' : 'logged_in'
+    })
+    this.db.addLog('info', 'chrome', `Đã mở Chrome cho VIA "${profile.name}" để đăng nhập/kiểm tra.`, {
       profileId: profile.id
     })
+  }
+
+  /**
+   * Injects user-provided Facebook session cookies into this VIA's Chrome context,
+   * reloads facebook.com, and verifies login state (never bypasses 2FA/checkpoint).
+   */
+  async importCookiesAndVerify(
+    profile: ChromeProfile,
+    rawCookies: string
+  ): Promise<{ ok: boolean; cookieCount: number; loggedIn: boolean; message: string }> {
+    const { parseFacebookCookies } = await import('./cookie-parser')
+    const cookies = parseFacebookCookies(rawCookies)
+    if (cookies.length === 0) {
+      return { ok: false, cookieCount: 0, loggedIn: false, message: 'Không đọc được cookie hợp lệ (hỗ trợ JSON Cookie-Editor hoặc chuỗi c_user=...; xs=...).' }
+    }
+
+    const session = await this.ensureSession(profile, {
+      minimize: false,
+      initialUrl: 'https://www.facebook.com/'
+    })
+    await session.context.addCookies(cookies)
+    await session.page.goto('https://www.facebook.com/', { waitUntil: 'domcontentloaded', timeout: 45_000 })
+    await session.page.waitForTimeout(3_000)
+
+    const cp = await this.checkCheckpoint(session.page, profile.id)
+    const loggedIn = !cp.blocked
+    this.db.updateProfileRuntime(profile.id, {
+      loginState: loggedIn ? 'logged_in' : 'not_logged_in',
+      status: cp.blocked ? 'checkpoint' : 'open'
+    })
+
+    const msg = loggedIn
+      ? `Đã nạp ${cookies.length} cookie và xác nhận Chrome OK cho "${profile.name}".`
+      : `Đã nạp ${cookies.length} cookie nhưng Facebook yêu cầu xác minh: ${cp.reason}`
+    this.db.addLog(loggedIn ? 'success' : 'warn', 'cookie', msg, { profileId: profile.id })
+    return { ok: true, cookieCount: cookies.length, loggedIn, message: msg }
   }
 
   /**

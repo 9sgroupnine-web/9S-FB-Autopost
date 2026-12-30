@@ -1,46 +1,25 @@
-# 9S FB Autopost
+# 9S FB Studio Poster v2.0.0
 
-Ứng dụng Desktop Windows (**Electron + React + TypeScript + SQLite + Playwright-core/CDP**) hỗ trợ tự động đăng video/Reels lên Facebook bằng **Google Chrome thật**, quản lý nhiều Chrome Profile kèm Proxy, quản lý & theo dõi chỉ số Fanpage, và **bình luận đầu tiên chống nhầm bài cũ**.
+Ứng dụng Desktop Windows (**Electron + React + TypeScript + SQLite + Playwright-core/CDP**) giao diện tối **Warm Obsidian + Copper/Terracotta**, bố cục **2 cột** xoay quanh từng **VIA Facebook** (`Danh sách VIA` dọc + bảng **`Báo Cáo`** toàn chiều rộng).
 
 ## Tính năng chính
-
-1. **Chrome Profiles & Proxy**
-   - Hỗ trợ **Profile riêng do app quản lý** (`user-data-dir`, tự đăng nhập 1 lần) và **attach Chrome đang mở qua CDP port**.
-   - Gán **1 Proxy riêng / 1 Profile** (`HTTP/HTTPS/SOCKS5`, hỗ trợ `user:pass` thông qua relay cục bộ — không vướng popup xác thực của Chrome), kèm nút **Test IP / độ trễ**.
-   - Tạm dừng hàng đợi & cảnh báo ngay khi gặp Login / 2FA / Checkpoint / CAPTCHA (tuyệt đối không bypass).
-
-2. **Quản lý Fanpages & Blocklist**
-   - **Quét Page từ via (Chrome Profile)** và **Quét Page từ Trang tính / CSV / Excel**.
-   - **Tạo Page nhanh** (Tên Page + Hạng mục), tự thêm vào danh sách quản lý sau khi tạo.
-   - **Blocklist Page**: chặn theo cả `page_id` lẫn URL chuẩn hóa. Tự bỏ qua Page đã chặn khi quét lại via/Sheet; các bài đang có sẵn trong hàng đợi **giữ nguyên trạng thái** nhưng **bị khóa không cho đăng** tới khi bỏ chặn.
-   - **Check chỉ số & lịch sử snapshot (`post_view_snapshots`)**:
-     - Số **Follow** của Page.
-     - **Thời gian bài viết/video gần nhất**.
-     - Lượt xem của **3 bài/Reels gần nhất**.
-     - **Bài tăng view mạnh nhất gần nhất** (`views_mới - views_cũ`; tạm hiển thị bài cao view nhất ở lần quét đầu tiên).
-   - **Xem & quét kho Reels đã đăng** của từng Fanpage (thumbnail, tiêu đề, lượt xem, thời gian đăng, mở link).
-
-3. **Nạp dữ liệu chuẩn 4 cột & Lập lịch trong app**
-   - Hỗ trợ **Thêm tay**, **Google Sheets CSV (read-only)**, và file **CSV / Excel / TXT**.
-   - Bộ cột chuẩn cố định:
-     | Cột | Ý nghĩa |
-     |---|---|
-     | `target_url` | Link Page / Group / Profile / Meta Business Suite |
-     | `video_path` | Đường dẫn file video trên máy |
-     | `caption` | Caption + hashtag |
-     | `comment` | Bình luận đầu tiên (dự phòng từ thư mục `<ten-video>.txt` hoặc file CSV/XLSX nối vào app) |
-   - Chống đăng trùng tự động bằng hash `sha256(normalized(target_url) | normalized(video_path) | normalized(caption))`.
-   - Điều khiển lập lịch trực tiếp trong giao diện (**Đăng ngay**, **Lịch nội bộ System Tray**, **Hẹn giờ trực tiếp trên MBS**, rải lịch hàng loạt).
-
-4. **Plugin đăng bài đa ngôn ngữ & Bình luận chống nhầm bài cũ**
-   - Plugin tách rời: **Meta Business Suite (`mbs`)**, **Fanpage (`fanpage`)**, **Group (`group`)**, **Profile (`profile`)**.
-   - Tự nhận diện loại đích từ URL/DOM và **tự chuyển quyền sang Fanpage (Auto-Switch)** kèm xác minh `actor_id = page_id`.
-   - Selector **độc lập ngôn ngữ** (ưu tiên DOM cấu trúc + `/api/graphql/` + `<html lang>` + từ điển fallback đa ngôn ngữ).
-   - **Dòng đầu mặc định cho bình luận** (`defaultCommentPrefix`, sửa trong Cài đặt, chống ghép trùng, bỏ qua nếu comment rỗng, có xem trước).
-   - **Chống bình luận nhầm bài cũ:** snapshot baseline ID trước khi đăng → ưu tiên URL/ID từ `/api/graphql/` / redirect → fallback bắt buộc khớp `(ID ngoài baseline & chưa gắn DB) + (thời gian mới) + (khớp caption)`. Không đủ độ tin cậy → **không đoán bài đầu trang**, gắn cờ **`Chờ xác minh cmt`** kèm screenshot.
+1. **Logo & Icon 9S FB Studio Poster** — giữ nguyên bảng màu xanh dương → cyan & cam → vàng của **9S-Group**, gắn trực tiếp trên header app, cửa sổ, System Tray và bộ cài `.exe`.
+2. **Trao đổi dữ liệu với Reel Studio** — nạp `content-pack.json`, nạp file `JSON/CSV`, xuất báo cáo về thư mục trao đổi (`reel-exchange`), tải JSON, theo dõi **Lịch sử đã đăng**, mở **Thư mục Poster / Trao đổi**, **Test Proxy**, **Cập nhật** (kiểm tra GitHub Releases).
+3. **Quản lý đa VIA Facebook**
+   - Mỗi VIA có riêng: **Link Google Sheet**, **Proxy** (`HTTP/HTTPS/SOCKS5`, có `user:pass` qua local relay không popup auth + **Xóa proxy hiện tại**), **Nghỉ giữa bài (giây)**, **Cách tối thiểu (giờ)**, **Tiền tố bình luận Link Chap**, và thư mục **Chrome Extension (`Ext`)**.
+   - **Login Chrome thủ công** hoặc **Login Cookie** (dán JSON Cookie-Editor hoặc chuỗi `c_user=...; xs=...;`).
+   - Nút batch: **`Check VIA tích`**, **`Chạy Sheet tích`**, **`Dừng tất cả`**, **`Tải lại`**.
+   - Báo cáo & nhật ký chi tiết per-VIA (kèm ảnh chụp lỗi và nút thử lại bình luận `Chờ xác minh cmt`).
+4. **Bảng `Báo Cáo` (đã tối giản, không có cột phải Video & không có cột `TB`)**
+   - **Nạp Page từ Sheet** / **Nạp Page từ VIA** / **Dán list Page** / **+ Tạo Page nhanh** (Tên + Hạng mục) / **Xóa Mất/0v** / **Xóa đã tích**.
+   - **Chặn Page (Blocklist)** theo cả `page_id` lẫn URL chuẩn hóa: tự bỏ qua khi quét từ VIA/Sheet và khóa không cho đăng bài đang chờ.
+   - Cột: **Page** · **Follow** · **3 bài gần** · **Max view / Tăng mạnh** (lịch sử snapshot) · **Cuối** · **TT** (`Còn` / `Reach` / `Mất` / `Lỗi`) · **Video / Chặn** (`Reels` đã quét + `Chặn`).
+5. **An toàn bình luận & đa ngôn ngữ**
+   - Selector độc lập ngôn ngữ (`/api/graphql/` + DOM cấu trúc + `<html lang>` + từ điển fallback), tự chuyển quyền sang Fanpage (Auto-Switch).
+   - **Chống bình luận nhầm bài cũ:** baseline ID trước khi đăng + khớp ID mới / thời gian / caption; không đoán mò bài đầu trang.
+   - Tự dừng & báo xử lý tay nếu gặp Login / 2FA / Checkpoint / CAPTCHA.
 
 ## Phát triển & Kiểm thử
-
 ```bash
 npm install
 npm run typecheck
@@ -48,6 +27,5 @@ npm test
 npm run build
 ```
 
-## Build & Phát hành Windows EXE (CI/CD)
-
-Đẩy tag phiên bản `v*` (VD: `v1.0.0`) lên GitHub để workflow `.github/workflows/build-and-release.yml` tự động chạy `typecheck`, `vitest`, `electron-vite build`, đóng gói **`9S-FB-Autopost-<version>-Setup.exe`** và phát hành lên **GitHub Releases**.
+## Build & Phát hành Windows EXE
+Đẩy tag `v*` (VD: `v2.0.0`) lên GitHub để `.github/workflows/build-and-release.yml` tự build và phát hành **`9S-FB-Autopost-<version>-Setup.exe`** lên **GitHub Releases**.

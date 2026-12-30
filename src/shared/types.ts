@@ -4,6 +4,10 @@ export type ChromeMode = 'managed' | 'cdp'
 
 export type ScheduleMode = 'now' | 'local_schedule' | 'mbs_schedule'
 
+export type ViaLoginState = 'unknown' | 'logged_in' | 'not_logged_in'
+
+export type PageHealthStatus = 'alive' | 'reach' | 'dead' | 'error' | 'unknown'
+
 export type PostStatus =
   | 'queued'
   | 'scheduled'
@@ -28,11 +32,22 @@ export interface ChromeProfile {
   userDataDir: string
   cdpPort: number | null
   proxyRaw: string
+  sheetUrl: string
+  delaySeconds: number
+  minCooldownHours: number
+  commentPrefix: string
+  extensionDir: string
+  loginState: ViaLoginState
   lastProxyIp: string
   lastProxyLatencyMs: number | null
   lastProxyCheckedAt: string | null
   lastDetectedLang: string
   status: 'idle' | 'open' | 'running' | 'checkpoint'
+  lastRunTotal: number
+  lastRunOk: number
+  lastRunWarn: number
+  lastRunFail: number
+  lastRunAt: string | null
   notes: string
   createdAt: string
   updatedAt: string
@@ -41,10 +56,16 @@ export interface ChromeProfile {
 export interface ProfileInput {
   id?: number
   name: string
-  mode: ChromeMode
+  mode?: ChromeMode
   userDataDir?: string
   cdpPort?: number | null
   proxyRaw?: string
+  clearProxy?: boolean
+  sheetUrl?: string
+  delaySeconds?: number
+  minCooldownHours?: number
+  commentPrefix?: string
+  extensionDir?: string
   notes?: string
 }
 
@@ -73,12 +94,15 @@ export interface FanpageRecord {
   url: string
   normalizedUrl: string
   targetType: TargetType
-  source: 'profile_scan' | 'sheet_scan' | 'created' | 'manual'
+  source: 'profile_scan' | 'sheet_scan' | 'created' | 'manual' | 'pasted'
+  sheetOrder: number
+  pageStatus: PageHealthStatus
   followerCount: number | null
   lastPostAt: string | null
   recentPost1Views: number | null
   recentPost2Views: number | null
   recentPost3Views: number | null
+  maxView: number | null
   topGrowthPostUrl: string
   topGrowthPostTitle: string
   topGrowthDelta: number | null
@@ -171,6 +195,7 @@ export interface AppSettings {
   enableCommentPrefix: boolean
   sheetCsvUrl: string
   linkedCommentFileOrDir: string
+  exchangeDir: string
   defaultScheduleMode: ScheduleMode
   minDelaySeconds: number
   maxDelaySeconds: number
@@ -224,6 +249,38 @@ export interface PageStatsResult {
   error?: string
 }
 
+export interface ViaRunState {
+  profileId: number
+  running: boolean
+  mode: 'idle' | 'check' | 'sheet'
+  step: string
+  total: number
+  done: number
+  ok: number
+  warn: number
+  fail: number
+  checkpoint: boolean
+  checkpointMessage: string
+}
+
+export interface ExchangeStatus {
+  exchangeDir: string
+  posterDir: string
+  hasContentPack: boolean
+  contentPackPath: string
+  contentPackCount: number
+  postedHistoryCount: number
+  lastReportPath: string
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string
+  latestVersion: string
+  hasUpdate: boolean
+  releaseUrl: string
+  error?: string
+}
+
 export interface SchedulerState {
   running: boolean
   pausedCheckpoint: boolean
@@ -262,9 +319,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   enableCommentPrefix: true,
   sheetCsvUrl: '',
   linkedCommentFileOrDir: '',
+  exchangeDir: '',
   defaultScheduleMode: 'now',
-  minDelaySeconds: 45,
-  maxDelaySeconds: 120,
+  minDelaySeconds: 35,
+  maxDelaySeconds: 90,
   maxCommentVerifyRetries: 6,
   commentVerifyWindowMinutes: 15,
   reelsScanLimit: 20,

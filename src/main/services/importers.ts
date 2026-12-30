@@ -287,17 +287,20 @@ export function scanPagesFromRows(
     errors: []
   }
 
+  let order = 0
   for (const row of rows) {
     const url = (row.target_url || '').trim()
     if (!url || seen.has(url.toLowerCase())) continue
     seen.add(url.toLowerCase())
+    order++
     result.found++
 
     const up = db.upsertFanpage(
       {
         url,
         profileId,
-        source: 'sheet_scan'
+        source: 'sheet_scan',
+        sheetOrder: order
       },
       true
     )

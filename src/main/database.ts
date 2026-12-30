@@ -8,6 +8,7 @@ import {
   type ChromeProfile,
   type CommentStatus,
   type FanpageRecord,
+  type PageHealthStatus,
   type PageReelRecord,
   type PostStatus,
   type PostViewSnapshot,
@@ -15,7 +16,8 @@ import {
   type QueueItem,
   type QueueItemInput,
   type ScheduleMode,
-  type TargetType
+  type TargetType,
+  type ViaLoginState
 } from '../shared/types'
 import {
   composeEffectiveComment,
@@ -40,6 +42,24 @@ function nowIso(): string {
   return new Date().toISOString()
 }
 
+function computePageHealth(
+  recentViews: (number | null)[],
+  explicitStatus?: PageHealthStatus
+): { pageStatus: PageHealthStatus; maxView: number | null } {
+  const nums = recentViews.filter((v): v is number => v !== null && Number.isFinite(v))
+  const maxView = nums.length > 0 ? Math.max(...nums) : null
+  if (explicitStatus === 'dead' || explicitStatus === 'error') {
+    return { pageStatus: explicitStatus, maxView }
+  }
+  if (maxView !== null && maxView >= 200) {
+    return { pageStatus: 'reach', maxView }
+  }
+  if (explicitStatus === 'alive' || nums.length > 0) {
+    return { pageStatus: 'alive', maxView }
+  }
+  return { pageStatus: 'unknown', maxView }
+}
+
 function rowToProfile(row: Record<string, SqlValue>): ChromeProfile {
   return {
     id: Number(row.id),
@@ -48,6 +68,12 @@ function rowToProfile(row: Record<string, SqlValue>): ChromeProfile {
     userDataDir: String(row.user_data_dir || ''),
     cdpPort: row.cdp_port === null || row.cdp_port === undefined ? null : Number(row.cdp_port),
     proxyRaw: String(row.proxy_raw || ''),
+    sheetUrl: String(row.sheet_url || ''),
+    delaySeconds: Number(row.delay_seconds ?? 35),
+    minCooldownHours: Number(row.min_cooldown_hours ?? 3),
+    commentPrefix: String(row.comment_prefix || ''),
+    extensionDir: String(row.extension_dir || ''),
+    loginState: String(row.login_state || 'unknown') as ViaLoginState,
     lastProxyIp: String(row.last_proxy_ip || ''),
     lastProxyLatencyMs:
       row.last_proxy_latency_ms === null || row.last_proxy_latency_ms === undefined
@@ -56,6 +82,11 @@ function rowToProfile(row: Record<string, SqlValue>): ChromeProfile {
     lastProxyCheckedAt: row.last_proxy_checked_at ? String(row.last_proxy_checked_at) : null,
     lastDetectedLang: String(row.last_detected_lang || ''),
     status: String(row.status || 'idle') as ChromeProfile['status'],
+    lastRunTotal: Number(row.last_run_total || 0),
+    lastRunOk: Number(row.last_run_ok || 0),
+    lastRunWarn: Number(row.last_run_warn || 0),
+    lastRunFail: Number(row.last_run_fail || 0),
+    lastRunAt: row.last_run_at ? String(row.last_run_at) : null,
     notes: String(row.notes || ''),
     createdAt: String(row.created_at || ''),
     updatedAt: String(row.updated_at || '')
@@ -63,6 +94,13 @@ function rowToProfile(row: Record<string, SqlValue>): ChromeProfile {
 }
 
 function rowToFanpage(row: Record<string, SqlValue>): FanpageRecord {
+  const r1 = row.recent_post_1_views === null || row.recent_post_1_views === undefined ? null : Number(row.recent_post_1_views)
+  const r2 = row.recent_post_2_views === null || row.recent_post_2_views === undefined ? null : Number(row.recent_post_2_views)
+  const r3 = row.recent_post_3_views === null || row.recent_post_3_views === undefined ? null : Number(row.recent_post_3_views)
+  const storedMax = row.max_view === null || row.max_view === undefined ? null : Number(row.max_view)
+  const nums = [r1, r2, r3].filter((v): v is number => v !== null && Number.isFinite(v))
+  const maxView = storedMax ?? (nums.length > 0 ? Math.max(...nums) : null)
+
   return {
     id: Number(row.id),
     profileId: row.profile_id === null || row.profile_id === undefined ? null : Number(row.profile_id),
@@ -70,25 +108,19 @@ function rowToFanpage(row: Record<string, SqlValue>): FanpageRecord {
     name: String(row.name || ''),
     url: String(row.url || ''),
     normalizedUrl: String(row.normalized_url || ''),
-    targetType: (String(row.target_type || 'unknown') as TargetType),
+    targetType: String(row.target_type || 'unknown') as TargetType,
     source: String(row.source || 'manual') as FanpageRecord['source'],
+    sheetOrder: Number(row.sheet_order || 0),
+    pageStatus: String(row.page_status || 'unknown') as PageHealthStatus,
     followerCount:
       row.follower_count === null || row.follower_count === undefined
         ? null
         : Number(row.follower_count),
     lastPostAt: row.last_post_at ? String(row.last_post_at) : null,
-    recentPost1Views:
-      row.recent_post_1_views === null || row.recent_post_1_views === undefined
-        ? null
-        : Number(row.recent_post_1_views),
-    recentPost2Views:
-      row.recent_post_2_views === null || row.recent_post_2_views === undefined
-        ? null
-        : Number(row.recent_post_2_views),
-    recentPost3Views:
-      row.recent_post_3_views === null || row.recent_post_3_views === undefined
-        ? null
-        : Number(row.recent_post_3_views),
+    recentPost1Views: r1,
+    recentPost2Views: r2,
+    recentPost3Views: r3,
+    maxView,
     topGrowthPostUrl: String(row.top_growth_post_url || ''),
     topGrowthPostTitle: String(row.top_growth_post_title || ''),
     topGrowthDelta:
@@ -166,7 +198,8 @@ export class AppDatabase {
   constructor(dbPath: string, profilesRootDir?: string) {
     this.inMemory = dbPath === ':memory:'
     this.dbPath = dbPath
-    this.profilesRootDir = profilesRootDir || join(dirname(dbPath === ':memory:' ? '.' : dbPath), 'profiles')
+    this.profilesRootDir =
+      profilesRootDir || join(dirname(dbPath === ':memory:' ? '.' : dbPath), 'profiles')
   }
 
   async init(): Promise<void> {
@@ -179,6 +212,7 @@ export class AppDatabase {
     }
     this.db.run('PRAGMA foreign_keys = ON;')
     this.createSchema()
+    this.runMigrations()
     this.persist()
   }
 
@@ -191,11 +225,22 @@ export class AppDatabase {
         user_data_dir TEXT NOT NULL DEFAULT '',
         cdp_port INTEGER,
         proxy_raw TEXT NOT NULL DEFAULT '',
+        sheet_url TEXT NOT NULL DEFAULT '',
+        delay_seconds INTEGER NOT NULL DEFAULT 35,
+        min_cooldown_hours REAL NOT NULL DEFAULT 3,
+        comment_prefix TEXT NOT NULL DEFAULT '',
+        extension_dir TEXT NOT NULL DEFAULT '',
+        login_state TEXT NOT NULL DEFAULT 'unknown',
         last_proxy_ip TEXT NOT NULL DEFAULT '',
         last_proxy_latency_ms INTEGER,
         last_proxy_checked_at TEXT,
         last_detected_lang TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'idle',
+        last_run_total INTEGER NOT NULL DEFAULT 0,
+        last_run_ok INTEGER NOT NULL DEFAULT 0,
+        last_run_warn INTEGER NOT NULL DEFAULT 0,
+        last_run_fail INTEGER NOT NULL DEFAULT 0,
+        last_run_at TEXT,
         notes TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -210,11 +255,14 @@ export class AppDatabase {
         normalized_url TEXT NOT NULL UNIQUE,
         target_type TEXT NOT NULL DEFAULT 'unknown',
         source TEXT NOT NULL DEFAULT 'manual',
+        sheet_order INTEGER NOT NULL DEFAULT 0,
+        page_status TEXT NOT NULL DEFAULT 'unknown',
         follower_count INTEGER,
         last_post_at TEXT,
         recent_post_1_views INTEGER,
         recent_post_2_views INTEGER,
         recent_post_3_views INTEGER,
+        max_view INTEGER,
         top_growth_post_url TEXT NOT NULL DEFAULT '',
         top_growth_post_title TEXT NOT NULL DEFAULT '',
         top_growth_delta INTEGER,
@@ -231,6 +279,7 @@ export class AppDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_fanpages_page_id ON fanpages(page_id);
       CREATE INDEX IF NOT EXISTS idx_fanpages_blocked ON fanpages(is_blocked);
+      CREATE INDEX IF NOT EXISTS idx_fanpages_profile ON fanpages(profile_id);
 
       CREATE TABLE IF NOT EXISTS page_reels (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -307,6 +356,34 @@ export class AppDatabase {
     `)
   }
 
+  /**
+   * Safely adds v2 columns to existing v1 SQLite databases without losing data.
+   */
+  private runMigrations(): void {
+    const ensureColumn = (table: string, col: string, def: string): void => {
+      const cols = this.queryAll(`PRAGMA table_info(${table})`).map((r) => String(r.name))
+      if (!cols.includes(col)) {
+        this.db.run(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`)
+      }
+    }
+
+    ensureColumn('chrome_profiles', 'sheet_url', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('chrome_profiles', 'delay_seconds', 'INTEGER NOT NULL DEFAULT 35')
+    ensureColumn('chrome_profiles', 'min_cooldown_hours', 'REAL NOT NULL DEFAULT 3')
+    ensureColumn('chrome_profiles', 'comment_prefix', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('chrome_profiles', 'extension_dir', "TEXT NOT NULL DEFAULT ''")
+    ensureColumn('chrome_profiles', 'login_state', "TEXT NOT NULL DEFAULT 'unknown'")
+    ensureColumn('chrome_profiles', 'last_run_total', 'INTEGER NOT NULL DEFAULT 0')
+    ensureColumn('chrome_profiles', 'last_run_ok', 'INTEGER NOT NULL DEFAULT 0')
+    ensureColumn('chrome_profiles', 'last_run_warn', 'INTEGER NOT NULL DEFAULT 0')
+    ensureColumn('chrome_profiles', 'last_run_fail', 'INTEGER NOT NULL DEFAULT 0')
+    ensureColumn('chrome_profiles', 'last_run_at', 'TEXT')
+
+    ensureColumn('fanpages', 'sheet_order', 'INTEGER NOT NULL DEFAULT 0')
+    ensureColumn('fanpages', 'page_status', "TEXT NOT NULL DEFAULT 'unknown'")
+    ensureColumn('fanpages', 'max_view', 'INTEGER')
+  }
+
   private persist(): void {
     if (this.inMemory) return
     const dir = dirname(this.dbPath)
@@ -369,7 +446,7 @@ export class AppDatabase {
     return this.getSettings()
   }
 
-  // ==================== CHROME PROFILES ====================
+  // ==================== CHROME PROFILES (VIAs) ====================
 
   listProfiles(): ChromeProfile[] {
     return this.queryAll('SELECT * FROM chrome_profiles ORDER BY id ASC').map(rowToProfile)
@@ -384,20 +461,35 @@ export class AppDatabase {
     const ts = nowIso()
     if (input.id) {
       const existing = this.getProfile(input.id)
-      if (!existing) throw new Error(`Profile #${input.id} not found`)
-      const userDataDir =
+      if (!existing) throw new Error(`VIA #${input.id} không tồn tại`)
+
+      const nextProxy = input.clearProxy
+        ? ''
+        : input.proxyRaw !== undefined && input.proxyRaw.trim() !== ''
+          ? input.proxyRaw.trim()
+          : existing.proxyRaw
+
+      const nextUserDataDir =
         input.userDataDir !== undefined ? input.userDataDir.trim() : existing.userDataDir
+
       this.runStmt(
         `UPDATE chrome_profiles
-         SET name = ?, mode = ?, user_data_dir = ?, cdp_port = ?, proxy_raw = ?, notes = ?, updated_at = ?
+         SET name = ?, mode = ?, user_data_dir = ?, cdp_port = ?, proxy_raw = ?,
+             sheet_url = ?, delay_seconds = ?, min_cooldown_hours = ?, comment_prefix = ?,
+             extension_dir = ?, notes = ?, updated_at = ?
          WHERE id = ?`,
         [
           input.name.trim(),
-          input.mode,
-          userDataDir,
-          input.cdpPort ?? null,
-          (input.proxyRaw ?? '').trim(),
-          (input.notes ?? '').trim(),
+          input.mode ?? existing.mode,
+          nextUserDataDir,
+          input.cdpPort !== undefined ? input.cdpPort : existing.cdpPort,
+          nextProxy,
+          input.sheetUrl !== undefined ? input.sheetUrl.trim() : existing.sheetUrl,
+          input.delaySeconds !== undefined ? Math.max(5, Number(input.delaySeconds) || 35) : existing.delaySeconds,
+          input.minCooldownHours !== undefined ? Math.max(0, Number(input.minCooldownHours) || 0) : existing.minCooldownHours,
+          input.commentPrefix !== undefined ? input.commentPrefix.trim() : existing.commentPrefix,
+          input.extensionDir !== undefined ? input.extensionDir.trim() : existing.extensionDir,
+          input.notes !== undefined ? input.notes.trim() : existing.notes,
           ts,
           input.id
         ]
@@ -405,31 +497,40 @@ export class AppDatabase {
       return this.getProfile(input.id)!
     }
 
-    const safeSlug = input.name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '') || 'profile'
+    const mode = input.mode || 'managed'
+    const safeSlug =
+      input.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'via'
     const defaultDir =
-      input.mode === 'managed'
+      mode === 'managed'
         ? input.userDataDir?.trim() || join(this.profilesRootDir, `${safeSlug}-${Date.now()}`)
         : input.userDataDir?.trim() || ''
 
     const id = this.runStmt(
-      `INSERT INTO chrome_profiles(name, mode, user_data_dir, cdp_port, proxy_raw, notes, status, created_at, updated_at)
-       VALUES(?, ?, ?, ?, ?, ?, 'idle', ?, ?)`,
+      `INSERT INTO chrome_profiles(
+        name, mode, user_data_dir, cdp_port, proxy_raw, sheet_url,
+        delay_seconds, min_cooldown_hours, comment_prefix, extension_dir,
+        login_state, notes, status, created_at, updated_at
+      ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_logged_in', ?, 'idle', ?, ?)`,
       [
         input.name.trim(),
-        input.mode,
+        mode,
         defaultDir,
-        input.cdpPort ?? (input.mode === 'cdp' ? 9222 : null),
+        input.cdpPort ?? (mode === 'cdp' ? 9222 : null),
         (input.proxyRaw ?? '').trim(),
+        (input.sheetUrl ?? '').trim(),
+        Math.max(5, Number(input.delaySeconds ?? 35)),
+        Math.max(0, Number(input.minCooldownHours ?? 3)),
+        (input.commentPrefix ?? '').trim(),
+        (input.extensionDir ?? '').trim(),
         (input.notes ?? '').trim(),
         ts,
         ts
       ]
     )
 
-    // Auto-set defaultProfileId if none is configured
     const settings = this.getSettings()
     if (!settings.defaultProfileId) {
       this.updateSettings({ defaultProfileId: id })
@@ -442,28 +543,41 @@ export class AppDatabase {
     id: number,
     patch: Partial<{
       status: ChromeProfile['status']
+      loginState: ViaLoginState
+      extensionDir: string
       lastProxyIp: string
       lastProxyLatencyMs: number | null
       lastProxyCheckedAt: string | null
       lastDetectedLang: string
+      lastRunTotal: number
+      lastRunOk: number
+      lastRunWarn: number
+      lastRunFail: number
+      lastRunAt: string | null
     }>
   ): void {
     const existing = this.getProfile(id)
     if (!existing) return
     this.runStmt(
       `UPDATE chrome_profiles
-       SET status = ?, last_proxy_ip = ?, last_proxy_latency_ms = ?, last_proxy_checked_at = ?, last_detected_lang = ?, updated_at = ?
+       SET status = ?, login_state = ?, extension_dir = ?,
+           last_proxy_ip = ?, last_proxy_latency_ms = ?, last_proxy_checked_at = ?,
+           last_detected_lang = ?, last_run_total = ?, last_run_ok = ?,
+           last_run_warn = ?, last_run_fail = ?, last_run_at = ?, updated_at = ?
        WHERE id = ?`,
       [
         patch.status ?? existing.status,
+        patch.loginState ?? existing.loginState,
+        patch.extensionDir !== undefined ? patch.extensionDir : existing.extensionDir,
         patch.lastProxyIp ?? existing.lastProxyIp,
-        patch.lastProxyLatencyMs !== undefined
-          ? patch.lastProxyLatencyMs
-          : existing.lastProxyLatencyMs,
-        patch.lastProxyCheckedAt !== undefined
-          ? patch.lastProxyCheckedAt
-          : existing.lastProxyCheckedAt,
+        patch.lastProxyLatencyMs !== undefined ? patch.lastProxyLatencyMs : existing.lastProxyLatencyMs,
+        patch.lastProxyCheckedAt !== undefined ? patch.lastProxyCheckedAt : existing.lastProxyCheckedAt,
         patch.lastDetectedLang ?? existing.lastDetectedLang,
+        patch.lastRunTotal ?? existing.lastRunTotal,
+        patch.lastRunOk ?? existing.lastRunOk,
+        patch.lastRunWarn ?? existing.lastRunWarn,
+        patch.lastRunFail ?? existing.lastRunFail,
+        patch.lastRunAt !== undefined ? patch.lastRunAt : existing.lastRunAt,
         nowIso(),
         id
       ]
@@ -483,8 +597,8 @@ export class AppDatabase {
 
   listFanpages(includeBlocked = true): FanpageRecord[] {
     const sql = includeBlocked
-      ? 'SELECT * FROM fanpages ORDER BY is_blocked ASC, updated_at DESC, id DESC'
-      : 'SELECT * FROM fanpages WHERE is_blocked = 0 ORDER BY updated_at DESC, id DESC'
+      ? 'SELECT * FROM fanpages ORDER BY is_blocked ASC, sheet_order ASC, id ASC'
+      : 'SELECT * FROM fanpages WHERE is_blocked = 0 ORDER BY sheet_order ASC, id ASC'
     return this.queryAll(sql).map(rowToFanpage)
   }
 
@@ -534,7 +648,7 @@ export class AppDatabase {
 
   /**
    * Inserts or updates a Fanpage record.
-   * When respectBlocklist = true (used by Profile scan & Sheet scan), blocked Pages
+   * When respectBlocklist = true (used by Profile/Sheet/Paste scans), blocked Pages
    * are strictly skipped and never re-added or overwritten.
    */
   upsertFanpage(
@@ -545,6 +659,8 @@ export class AppDatabase {
       url: string
       targetType?: TargetType
       source?: FanpageRecord['source']
+      sheetOrder?: number
+      pageStatus?: PageHealthStatus
     },
     respectBlocklist = true
   ): { record: FanpageRecord | null; action: 'added' | 'updated' | 'skipped_blocked' } {
@@ -575,17 +691,21 @@ export class AppDatabase {
         input.profileId !== undefined && input.profileId !== null
           ? input.profileId
           : existing.profileId
-      const nextType =
-        detectedType !== 'unknown' ? detectedType : existing.targetType
+      const nextType = detectedType !== 'unknown' ? detectedType : existing.targetType
+      const nextOrder =
+        input.sheetOrder !== undefined && input.sheetOrder > 0
+          ? input.sheetOrder
+          : existing.sheetOrder
+      const nextStatus = input.pageStatus ?? existing.pageStatus
+
       this.runStmt(
         `UPDATE fanpages
-         SET profile_id = ?, page_id = ?, name = ?, target_type = ?, updated_at = ?
+         SET profile_id = ?, page_id = ?, name = ?, target_type = ?, sheet_order = ?, page_status = ?, updated_at = ?
          WHERE id = ?`,
-        [nextProfileId, nextPageId, nextName, nextType, ts, existing.id]
+        [nextProfileId, nextPageId, nextName, nextType, nextOrder, nextStatus, ts, existing.id]
       )
-      // Link any matching unlinked queue items to this fanpage
       this.runStmt(
-        'UPDATE queue_items SET fanpage_id = ?, target_type = ? WHERE normalized_target_url = ? AND (fanpage_id IS NULL OR target_type = \'unknown\')',
+        "UPDATE queue_items SET fanpage_id = ?, target_type = ? WHERE normalized_target_url = ? AND (fanpage_id IS NULL OR target_type = 'unknown')",
         [existing.id, nextType, existing.normalizedUrl]
       )
       return { record: this.getFanpageById(existing.id)!, action: 'updated' }
@@ -593,8 +713,9 @@ export class AppDatabase {
 
     const id = this.runStmt(
       `INSERT INTO fanpages(
-        profile_id, page_id, name, url, normalized_url, target_type, source, created_at, updated_at
-      ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        profile_id, page_id, name, url, normalized_url, target_type, source,
+        sheet_order, page_status, created_at, updated_at
+      ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         input.profileId ?? null,
         pageId,
@@ -603,12 +724,13 @@ export class AppDatabase {
         norm,
         detectedType,
         input.source || 'manual',
+        input.sheetOrder ?? 0,
+        input.pageStatus || 'unknown',
         ts,
         ts
       ]
     )
 
-    // Bind existing queue rows targeting the same normalized URL
     this.runStmt(
       'UPDATE queue_items SET fanpage_id = ?, target_type = ? WHERE normalized_target_url = ? AND fanpage_id IS NULL',
       [id, detectedType, norm]
@@ -617,10 +739,6 @@ export class AppDatabase {
     return { record: this.getFanpageById(id)!, action: 'added' }
   }
 
-  /**
-   * Blocks or unblocks a Fanpage. Existing queue items keep their status untouched
-   * (they are dynamically flagged with isTargetBlocked = true and locked from publishing).
-   */
   setFanpageBlocked(id: number, blocked: boolean, reason = ''): FanpageRecord | null {
     const existing = this.getFanpageById(id)
     if (!existing) return null
@@ -631,6 +749,17 @@ export class AppDatabase {
        WHERE id = ?`,
       [blocked ? 1 : 0, blocked ? reason.trim() : '', blocked ? ts : null, ts, id]
     )
+    return this.getFanpageById(id)
+  }
+
+  setFanpageStatus(id: number, status: PageHealthStatus): FanpageRecord | null {
+    const existing = this.getFanpageById(id)
+    if (!existing) return null
+    this.runStmt('UPDATE fanpages SET page_status = ?, updated_at = ? WHERE id = ?', [
+      status,
+      nowIso(),
+      id
+    ])
     return this.getFanpageById(id)
   }
 
@@ -653,16 +782,28 @@ export class AppDatabase {
     this.runStmt('DELETE FROM fanpages WHERE id = ?', [id])
   }
 
+  deleteFanpages(ids: number[]): number {
+    let deleted = 0
+    for (const id of ids) {
+      this.db.run('DELETE FROM fanpages WHERE id = ?', [id])
+      deleted++
+    }
+    this.persist()
+    return deleted
+  }
+
+  deleteDeadOrZeroViewPages(profileId: number | null): number {
+    const list = this.listFanpages(false).filter((fp) => {
+      if (profileId !== null && fp.profileId !== profileId) return false
+      const isDead = fp.pageStatus === 'dead' || fp.pageStatus === 'error'
+      const isScannedZero = fp.lastScannedAt !== null && (fp.maxView === null || fp.maxView === 0)
+      return isDead || isScannedZero
+    })
+    return this.deleteFanpages(list.map((p) => p.id))
+  }
+
   // ==================== REELS & VIEW-GROWTH SNAPSHOTS ====================
 
-  /**
-   * Saves scanned Reels/posts, records view snapshots, computes:
-   * - followerCount
-   * - lastPostAt (newest publishedAt)
-   * - views of the 3 most recent posts
-   * - post with the strongest view growth delta compared against prior snapshot
-   *   (falls back to highest absolute view count on the very first snapshot scan).
-   */
   recordPageScanStats(
     fanpageId: number,
     payload: {
@@ -670,6 +811,7 @@ export class AppDatabase {
       pageId?: string
       name?: string
       targetType?: TargetType
+      pageStatus?: PageHealthStatus
       posts: ScannedPostInput[]
     }
   ): FanpageRecord | null {
@@ -678,7 +820,6 @@ export class AppDatabase {
 
     const ts = nowIso()
 
-    // Order newest first when publishedAt exists, otherwise preserve feed order
     const ordered = [...payload.posts].sort((a, b) => {
       if (a.publishedAt && b.publishedAt) {
         return new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()
@@ -696,7 +837,6 @@ export class AppDatabase {
     for (const post of ordered) {
       if (!post.postId) continue
 
-      // Upsert cached reel record
       this.db.run(
         `INSERT INTO page_reels(fanpage_id, reel_id, url, title, thumbnail_url, views, comments_count, published_at, captured_at)
          VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -722,7 +862,6 @@ export class AppDatabase {
       )
 
       if (post.views !== null && Number.isFinite(post.views)) {
-        // Compare against earliest previous snapshot for this post
         const prevRow = this.queryOne(
           `SELECT views FROM post_view_snapshots
            WHERE fanpage_id = ? AND post_id = ?
@@ -746,7 +885,6 @@ export class AppDatabase {
           }
         }
 
-        // Record new snapshot
         this.db.run(
           `INSERT INTO post_view_snapshots(fanpage_id, post_id, url, title, views, published_at, captured_at)
            VALUES(?, ?, ?, ?, ?, ?, ?)`,
@@ -755,7 +893,6 @@ export class AppDatabase {
       }
     }
 
-    // First-scan fallback: no prior snapshots yet → pick post with highest absolute views
     if (!hasAnyPriorSnapshot) {
       const withViews = ordered.filter((p) => p.views !== null && Number.isFinite(p.views))
       if (withViews.length > 0) {
@@ -770,6 +907,7 @@ export class AppDatabase {
     const r2 = ordered[1]?.views ?? null
     const r3 = ordered[2]?.views ?? null
     const lastPostAt = ordered.find((p) => p.publishedAt)?.publishedAt ?? page.lastPostAt
+    const health = computePageHealth([r1, r2, r3], payload.pageStatus)
 
     const countRow = this.queryOne(
       'SELECT COUNT(*) AS cnt FROM page_reels WHERE fanpage_id = ?',
@@ -782,11 +920,13 @@ export class AppDatabase {
        SET page_id = ?,
            name = ?,
            target_type = ?,
+           page_status = ?,
            follower_count = ?,
            last_post_at = ?,
            recent_post_1_views = ?,
            recent_post_2_views = ?,
            recent_post_3_views = ?,
+           max_view = ?,
            top_growth_post_url = ?,
            top_growth_post_title = ?,
            top_growth_delta = ?,
@@ -802,6 +942,7 @@ export class AppDatabase {
         payload.targetType && payload.targetType !== 'unknown'
           ? payload.targetType
           : page.targetType,
+        health.pageStatus,
         payload.followerCount !== undefined && payload.followerCount !== null
           ? payload.followerCount
           : page.followerCount,
@@ -809,6 +950,7 @@ export class AppDatabase {
         r1,
         r2,
         r3,
+        health.maxView,
         topGrowthPost?.url || '',
         topGrowthPost?.title || '',
         topGrowthDelta,
@@ -852,6 +994,8 @@ export class AppDatabase {
     const targetUrl = String(row.target_url || '')
     const fanpageId =
       row.fanpage_id === null || row.fanpage_id === undefined ? null : Number(row.fanpage_id)
+    const profileId =
+      row.profile_id === null || row.profile_id === undefined ? null : Number(row.profile_id)
     let pageId = ''
     let blocked = false
 
@@ -866,12 +1010,20 @@ export class AppDatabase {
       blocked = this.isPageBlocked(targetUrl, pageId)
     }
 
+    // Per-VIA comment prefix takes priority over global defaultCommentPrefix
+    let prefix = settings.defaultCommentPrefix
+    if (profileId !== null) {
+      const prof = this.getProfile(profileId)
+      if (prof && prof.commentPrefix.trim()) {
+        prefix = prof.commentPrefix
+      }
+    }
+
     const commentRaw = String(row.comment_raw || '')
     return {
       id: Number(row.id),
       dedupeKey: String(row.dedupe_key || ''),
-      profileId:
-        row.profile_id === null || row.profile_id === undefined ? null : Number(row.profile_id),
+      profileId,
       fanpageId,
       targetUrl,
       normalizedTargetUrl: String(row.normalized_target_url || ''),
@@ -881,8 +1033,8 @@ export class AppDatabase {
       commentRaw,
       commentEffective: composeEffectiveComment(
         commentRaw,
-        settings.defaultCommentPrefix,
-        settings.enableCommentPrefix
+        prefix,
+        settings.enableCommentPrefix || Boolean(profileId && prefix.trim())
       ),
       scheduleMode: String(row.schedule_mode || 'now') as ScheduleMode,
       scheduleTime: row.schedule_time ? String(row.schedule_time) : null,
@@ -908,6 +1060,11 @@ export class AppDatabase {
     )
   }
 
+  countPostedHistory(): number {
+    const row = this.queryOne("SELECT COUNT(*) AS cnt FROM queue_items WHERE status IN ('posted','mbs_scheduled')")
+    return Number(row?.cnt || 0)
+  }
+
   getQueueItem(id: number): QueueItem | null {
     const row = this.queryOne('SELECT * FROM queue_items WHERE id = ?', [id])
     if (!row) return null
@@ -917,10 +1074,10 @@ export class AppDatabase {
   isPostIdAlreadyBound(postId: string, excludeQueueItemId?: number): boolean {
     if (!postId) return false
     const row = excludeQueueItemId
-      ? this.queryOne(
-          'SELECT id FROM queue_items WHERE post_id = ? AND id != ? LIMIT 1',
-          [postId, excludeQueueItemId]
-        )
+      ? this.queryOne('SELECT id FROM queue_items WHERE post_id = ? AND id != ? LIMIT 1', [
+          postId,
+          excludeQueueItemId
+        ])
       : this.queryOne('SELECT id FROM queue_items WHERE post_id = ? LIMIT 1', [postId])
     return row !== null
   }
@@ -955,7 +1112,6 @@ export class AppDatabase {
       }
     }
 
-    // Look up existing fanpage mapping (or auto-discover if not blocked)
     let page = this.findFanpageByUrlOrPageId(normUrl)
     let discoveredPage = false
     let skippedBlockedPage = false
@@ -1052,23 +1208,10 @@ export class AppDatabase {
 
     this.runStmt(
       `UPDATE queue_items SET
-        profile_id = ?,
-        fanpage_id = ?,
-        target_type = ?,
-        caption = ?,
-        comment_raw = ?,
-        schedule_mode = ?,
-        schedule_time = ?,
-        status = ?,
-        comment_status = ?,
-        post_url = ?,
-        post_id = ?,
-        comment_attempts = ?,
-        error_message = ?,
-        screenshot_path = ?,
-        posted_at = ?,
-        commented_at = ?,
-        updated_at = ?
+        profile_id = ?, fanpage_id = ?, target_type = ?, caption = ?, comment_raw = ?,
+        schedule_mode = ?, schedule_time = ?, status = ?, comment_status = ?,
+        post_url = ?, post_id = ?, comment_attempts = ?, error_message = ?,
+        screenshot_path = ?, posted_at = ?, commented_at = ?, updated_at = ?
        WHERE id = ?`,
       [
         patch.profileId !== undefined ? patch.profileId : existingRow.profile_id,
@@ -1159,12 +1302,22 @@ export class AppDatabase {
     return rowToLog(row)
   }
 
-  listLogs(limit = 300): AppLog[] {
+  listLogs(limit = 300, profileId?: number | null): AppLog[] {
+    if (profileId) {
+      return this.queryAll(
+        'SELECT * FROM app_logs WHERE profile_id = ? ORDER BY id DESC LIMIT ?',
+        [profileId, limit]
+      ).map(rowToLog)
+    }
     return this.queryAll('SELECT * FROM app_logs ORDER BY id DESC LIMIT ?', [limit]).map(rowToLog)
   }
 
-  clearLogs(): void {
-    this.runStmt('DELETE FROM app_logs')
+  clearLogs(profileId?: number | null): void {
+    if (profileId) {
+      this.runStmt('DELETE FROM app_logs WHERE profile_id = ?', [profileId])
+    } else {
+      this.runStmt('DELETE FROM app_logs')
+    }
   }
 
   close(): void {

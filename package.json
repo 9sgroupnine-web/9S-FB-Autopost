@@ -1,7 +1,7 @@
 {
   "name": "9s-fb-autopost",
-  "version": "1.0.0",
-  "description": "9S FB Autopost - Automated Facebook Reels/Post publishing via Google Chrome with multi-profile proxy, Fanpage management, view-growth snapshots, and strict anti-wrong-post first comments",
+  "version": "2.0.0",
+  "description": "9S FB Studio Poster - VIA-centric Facebook Reels auto-poster via Chrome with proxy, cookies, per-VIA Google Sheet, Báo Cáo, Blocklist, and anti-wrong-post first comments",
   "main": "./out/main/index.js",
   "author": "9sgroupnine-web",
   "homepage": "https://github.com/9sgroupnine-web/9S-FB-Autopost",
