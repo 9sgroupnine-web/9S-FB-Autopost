@@ -1,7 +1,7 @@
 {
   "name": "9s-fb-autopost",
-  "version": "2.0.0",
-  "description": "9S FB Studio Poster - VIA-centric Facebook Reels auto-poster via Chrome with proxy, cookies, per-VIA Google Sheet, Báo Cáo, Blocklist, and anti-wrong-post first comments",
+  "version": "3.0.0",
+  "description": "9S FB Studio Poster - Powered by fb-reel-poster core (poster_core.mjs, post_reels.mjs, server.mjs) inside a custom Warm Obsidian 2-column Electron UI",
   "main": "./out/main/index.js",
   "author": "9sgroupnine-web",
   "homepage": "https://github.com/9sgroupnine-web/9S-FB-Autopost",
@@ -25,6 +25,7 @@
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
     "clsx": "^2.1.1",
+    "csv-parse": "^5.6.0",
     "lucide-react": "^1.52.0",
     "playwright-core": "^1.52.0",
     "socks": "^2.8.7",

@@ -23,23 +23,21 @@ import {
   Upload,
   Zap
 } from 'lucide-react'
-import type {
-  AppLog,
-  ChromeProfile,
-  ExchangeStatus,
-  FanpageRecord,
-  PageReelRecord,
-  QueueItem,
-  ViaRunState
-} from '../../shared/types'
 import logoUrl from './assets/logo.png'
-import { cn, formatHoursAgo, formatNumber, Pill } from './components/ui/shared'
+import {
+  initApiBase,
+  posterApi,
+  type BlockedPageEntry,
+  type ExchangeInfo,
+  type FbLogEntry,
+  type PosterAccount,
+  type PosterPageRow
+} from './posterApi'
+import { cn, formatNumber, Pill } from './components/ui/shared'
 import {
   BlocklistModal,
   CookieModal,
-  CreatePageModal,
   EditViaModal,
-  ExtensionModal,
   PastePagesModal,
   ProxyTestModal,
   ReelsViewerModal,
@@ -47,22 +45,36 @@ import {
 } from './components/ViaModals'
 
 type PageFilter = 'all' | 'alive' | 'reach' | 'dead' | 'zero'
-type PageSort = 'sheet' | 'max_view' | 'oldest' | 'follow'
+type PageSort = 'sheet' | 'max_view' | 'oldest'
+
+function isDeadStatus(status: string): boolean {
+  const s = (status || '').toLowerCase()
+  return s === 'missing' || s === 'error' || s === 'dead'
+}
+
+function isReachPage(p: PosterPageRow): boolean {
+  return (p.status || '').toLowerCase() === 'hot' || (p.maxViews || 0) >= 200
+}
+
+function formatLastHours(h: number | null): string {
+  if (h === null || h === undefined || !Number.isFinite(h)) return '—'
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))}p`
+  if (h < 72) return `${h.toFixed(1)}h`
+  return `${Math.round(h / 24)}d`
+}
 
 export default function App(): React.JSX.Element {
-  const [profiles, setProfiles] = useState<ChromeProfile[]>([])
-  const [fanpages, setFanpages] = useState<FanpageRecord[]>([])
-  const [queueItems, setQueueItems] = useState<QueueItem[]>([])
-  const [logs, setLogs] = useState<AppLog[]>([])
-  const [exchange, setExchange] = useState<ExchangeStatus | null>(null)
-  const [runStates, setRunStates] = useState<Record<number, ViaRunState>>({})
+  const [accounts, setAccounts] = useState<PosterAccount[]>([])
+  const [pages, setPages] = useState<PosterPageRow[]>([])
+  const [blocked, setBlocked] = useState<BlockedPageEntry[]>([])
+  const [exchange, setExchange] = useState<ExchangeInfo | null>(null)
+  const [liveLogs, setLiveLogs] = useState<FbLogEntry[]>([])
+  const [serverReady, setServerReady] = useState(false)
 
-  // Selection state
-  const [activeViaId, setActiveViaId] = useState<number | null>(null)
-  const [checkedViaIds, setCheckedViaIds] = useState<number[]>([])
-  const [selectedPageIds, setSelectedPageIds] = useState<number[]>([])
+  const [activeViaName, setActiveViaName] = useState<string>('')
+  const [checkedViaNames, setCheckedViaNames] = useState<string[]>([])
+  const [selectedPageUrls, setSelectedPageUrls] = useState<string[]>([])
 
-  // Báo Cáo filters
   const [pageFilter, setPageFilter] = useState<PageFilter>('all')
   const [pageSort, setPageSort] = useState<PageSort>('sheet')
   const [pageQuery, setPageQuery] = useState('')
@@ -70,16 +82,13 @@ export default function App(): React.JSX.Element {
 
   // Modals
   const [editViaOpen, setEditViaOpen] = useState(false)
-  const [editingVia, setEditingVia] = useState<ChromeProfile | null>(null)
-  const [cookieVia, setCookieVia] = useState<ChromeProfile | null>(null)
-  const [extVia, setExtVia] = useState<ChromeProfile | null>(null)
-  const [reportVia, setReportVia] = useState<ChromeProfile | null>(null)
+  const [editingVia, setEditingVia] = useState<PosterAccount | null>(null)
+  const [cookieVia, setCookieVia] = useState<PosterAccount | null>(null)
+  const [reportVia, setReportVia] = useState<PosterAccount | null>(null)
   const [pasteOpen, setPasteOpen] = useState(false)
-  const [createPageOpen, setCreatePageOpen] = useState(false)
   const [blocklistOpen, setBlocklistOpen] = useState(false)
   const [proxyTestOpen, setProxyTestOpen] = useState(false)
-  const [reelsModalPage, setReelsModalPage] = useState<FanpageRecord | null>(null)
-  const [reelsList, setReelsList] = useState<PageReelRecord[]>([])
+  const [reelsPage, setReelsPage] = useState<PosterPageRow | null>(null)
 
   const [toast, setToast] = useState<{ msg: string; type: 'ok' | 'err' } | null>(null)
 
@@ -88,144 +97,162 @@ export default function App(): React.JSX.Element {
     setTimeout(() => setToast((p) => (p?.msg === msg ? null : p)), 4500)
   }, [])
 
+  const loadPagesForVia = useCallback(async (viaName: string) => {
+    if (!viaName) {
+      setPages([])
+      return
+    }
+    try {
+      const res = await posterApi.getAccountPages(viaName)
+      setPages(res.pages || [])
+    } catch {
+      setPages([])
+    }
+  }, [])
+
   const refreshAll = useCallback(async () => {
-    const [p, f, q, l, ex, rs] = await Promise.all([
-      window.api.listProfiles(),
-      window.api.listFanpages(true),
-      window.api.listQueueItems(),
-      window.api.listLogs(300),
-      window.api.getExchangeStatus(),
-      window.api.getViaRunStates()
-    ])
-    setProfiles(p)
-    setFanpages(f)
-    setQueueItems(q)
-    setLogs(l)
-    setExchange(ex)
-    setRunStates(rs)
-    setActiveViaId((prev) => {
-      if (prev && p.some((x) => x.id === prev)) return prev
-      return p[0]?.id ?? null
-    })
+    try {
+      const [accRes, blkRes, exRes] = await Promise.all([
+        posterApi.listAccounts(),
+        posterApi.getBlockedPages(),
+        posterApi.getExchangeInfo().catch(() => null)
+      ])
+      setServerReady(true)
+      const list = accRes.accounts || []
+      setAccounts(list)
+      setBlocked(blkRes.blocked || [])
+      if (exRes) setExchange(exRes)
+
+      const nextActive =
+        activeViaName && list.some((a) => a.name === activeViaName)
+          ? activeViaName
+          : list[0]?.name || ''
+      setActiveViaName(nextActive)
+      if (nextActive) await loadPagesForVia(nextActive)
+      else setPages([])
+    } catch {
+      setServerReady(false)
+    }
+  }, [activeViaName, loadPagesForVia])
+
+  useEffect(() => {
+    let cleanupSse: (() => void) | undefined
+    void (async () => {
+      await initApiBase()
+      await refreshAll()
+      cleanupSse = posterApi.subscribeEvents({
+        onStatus: (data) => {
+          setServerReady(true)
+          if (Array.isArray(data.accounts)) setAccounts(data.accounts)
+          if (typeof data.blockedPagesCount === 'number') {
+            void posterApi.getBlockedPages().then((b) => setBlocked(b.blocked || [])).catch(() => {})
+          }
+        },
+        onLog: (entry) => {
+          setLiveLogs((prev) => [...prev.slice(-300), entry])
+        }
+      })
+    })()
+    return () => {
+      cleanupSse?.()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
-    void refreshAll()
-    const offVia = window.api.onViaRunStates((states) => {
-      setRunStates(states)
-      void window.api.listProfiles().then(setProfiles)
-      void window.api.listFanpages(true).then(setFanpages)
-      void window.api.listLogs(300).then(setLogs)
-      void window.api.getExchangeStatus().then(setExchange)
-    })
-    return () => offVia()
-  }, [refreshAll])
+    if (activeViaName) {
+      setSelectedPageUrls([])
+      void loadPagesForVia(activeViaName)
+    }
+  }, [activeViaName, loadPagesForVia])
 
   const activeVia = useMemo(
-    () => profiles.find((p) => p.id === activeViaId) ?? null,
-    [profiles, activeViaId]
+    () => accounts.find((a) => a.name === activeViaName) ?? null,
+    [accounts, activeViaName]
   )
-
-  const blockedPages = useMemo(() => fanpages.filter((f) => f.isBlocked), [fanpages])
-
-  // Pages belonging to the active VIA (non-blocked)
-  const viaPagesAll = useMemo(() => {
-    return fanpages.filter((f) => {
-      if (f.isBlocked) return false
-      if (!activeViaId) return true
-      return f.profileId === activeViaId
-    })
-  }, [fanpages, activeViaId])
 
   const filteredPages = useMemo(() => {
     const q = pageQuery.trim().toLowerCase()
-    const list = viaPagesAll.filter((fp) => {
-      if (pageFilter === 'alive' && fp.pageStatus !== 'alive' && fp.pageStatus !== 'reach') return false
-      if (pageFilter === 'reach' && fp.pageStatus !== 'reach') return false
-      if (pageFilter === 'dead' && fp.pageStatus !== 'dead' && fp.pageStatus !== 'error') return false
-      if (pageFilter === 'zero' && (fp.maxView ?? 0) > 0) return false
+    const list = pages.filter((p) => {
+      if (pageFilter === 'alive' && isDeadStatus(p.status)) return false
+      if (pageFilter === 'reach' && !isReachPage(p)) return false
+      if (pageFilter === 'dead' && !isDeadStatus(p.status)) return false
+      if (pageFilter === 'zero' && (p.maxViews || 0) > 0) return false
       if (!q) return true
       return (
-        fp.name.toLowerCase().includes(q) ||
-        fp.url.toLowerCase().includes(q) ||
-        fp.pageId.includes(q)
+        (p.pageName || '').toLowerCase().includes(q) ||
+        (p.label || '').toLowerCase().includes(q) ||
+        (p.pageUrl || '').toLowerCase().includes(q) ||
+        (p.id || '').toLowerCase().includes(q)
       )
     })
 
-    const sorted = [...list]
-    if (pageSort === 'sheet') sorted.sort((a, b) => (a.sheetOrder || 999999) - (b.sheetOrder || 999999))
-    else if (pageSort === 'max_view') sorted.sort((a, b) => (b.maxView ?? -1) - (a.maxView ?? -1))
-    else if (pageSort === 'follow') sorted.sort((a, b) => (b.followerCount ?? -1) - (a.followerCount ?? -1))
+    const out = [...list]
+    if (pageSort === 'max_view') out.sort((a, b) => (b.maxViews || 0) - (a.maxViews || 0))
     else if (pageSort === 'oldest') {
-      sorted.sort((a, b) => {
-        const ta = a.lastPostAt ? new Date(a.lastPostAt).getTime() : 0
-        const tb = b.lastPostAt ? new Date(b.lastPostAt).getTime() : 0
-        return ta - tb
-      })
+      out.sort((a, b) => (b.lastPostHoursAgo ?? -1) - (a.lastPostHoursAgo ?? -1))
     }
-    return sorted
-  }, [viaPagesAll, pageFilter, pageSort, pageQuery])
+    return out
+  }, [pages, pageFilter, pageSort, pageQuery])
 
-  const pageStatsForVia = (viaId: number) => {
-    const list = fanpages.filter((f) => !f.isBlocked && f.profileId === viaId)
-    const alive = list.filter((f) => f.pageStatus === 'alive' || f.pageStatus === 'reach' || f.pageStatus === 'unknown').length
-    const reach = list.filter((f) => f.pageStatus === 'reach').length
-    const dead = list.filter((f) => f.pageStatus === 'dead' || f.pageStatus === 'error').length
-    return { total: list.length, alive, reach, dead }
+  const allFilteredChecked =
+    filteredPages.length > 0 && filteredPages.every((p) => selectedPageUrls.includes(p.pageUrl))
+
+  const reachCount = useMemo(() => pages.filter(isReachPage).length, [pages])
+  const deadCount = useMemo(() => pages.filter((p) => isDeadStatus(p.status)).length, [pages])
+  const aliveCount = pages.length - deadCount
+  const anyRunning = accounts.some((a) => a.running)
+  const latestLog = liveLogs[liveLogs.length - 1]
+
+  const handleDeleteSelectedPages = async (): Promise<void> => {
+    if (!activeVia || selectedPageUrls.length === 0) return
+    const dropSet = new Set(selectedPageUrls)
+    const keep = pages.filter((p) => !dropSet.has(p.pageUrl))
+    await posterApi.saveAccountPages(
+      activeVia.name,
+      keep.map((p) => ({ id: p.id, pageUrl: p.pageUrl, label: p.label }))
+    )
+    setSelectedPageUrls([])
+    notify(`Đã xóa ${dropSet.size} Page khỏi "${activeVia.name}".`)
+    await refreshAll()
   }
 
-  const anyRunning = Object.values(runStates).some((s) => s.running)
-  const activeStepText =
-    (activeViaId && runStates[activeViaId]?.step) ||
-    Object.values(runStates).find((s) => s.running)?.step ||
-    'Sẵn sàng'
-
-  const allFilteredSelected =
-    filteredPages.length > 0 && filteredPages.every((fp) => selectedPageIds.includes(fp.id))
-
-  const handleLoadPagesFromSheet = async (): Promise<void> => {
-    if (!activeVia) return notify('Hãy tạo/chọn 1 VIA trước.', 'err')
-    if (!activeVia.sheetUrl.trim()) {
-      setEditingVia(activeVia)
-      setEditViaOpen(true)
-      return notify(`VIA "${activeVia.name}" chưa gắn Link Google Sheet — hãy nhập ở đây.`, 'err')
-    }
-    setBusyAction('sheet')
-    try {
-      const res = await window.api.scanPagesFromSheetUrl({
-        sheetUrl: activeVia.sheetUrl.trim(),
-        profileId: activeVia.id
-      })
-      notify(
-        `Nạp Sheet: tìm thấy ${res.found} | +${res.added} mới | ${res.updated} cập nhật | Bỏ qua ${res.skippedBlocked} Page chặn.`
-      )
-      await refreshAll()
-    } catch (err) {
-      notify(err instanceof Error ? err.message : String(err), 'err')
-    } finally {
-      setBusyAction(null)
-    }
+  const handleDeleteDeadOrZero = async (): Promise<void> => {
+    if (!activeVia) return
+    const bad = pages.filter((p) => isDeadStatus(p.status) || (p.status && (p.maxViews || 0) === 0))
+    if (bad.length === 0) return notify('Không có Page Mất/Lỗi hoặc 0 view nào.')
+    const badSet = new Set(bad.map((b) => b.pageUrl))
+    const keep = pages.filter((p) => !badSet.has(p.pageUrl))
+    await posterApi.saveAccountPages(
+      activeVia.name,
+      keep.map((p) => ({ id: p.id, pageUrl: p.pageUrl, label: p.label }))
+    )
+    await posterApi.addBlockedPages(
+      bad.map((b) => ({ pageUrl: b.pageUrl, name: b.pageName || b.label })),
+      'Xóa Mất/0v'
+    )
+    notify(`Đã xóa & chặn ${bad.length} Page Mất/0 view.`)
+    await refreshAll()
   }
 
-  const handleScanPagesFromVia = async (): Promise<void> => {
-    if (!activeVia) return notify('Hãy chọn 1 VIA.', 'err')
-    setBusyAction('via_scan')
-    try {
-      const res = await window.api.scanPagesFromProfile(activeVia.id)
-      if (res.errors.length > 0) notify(res.errors[0], 'err')
-      else
-        notify(
-          `Quét VIA: tìm thấy ${res.found} | +${res.added} mới | Bỏ qua ${res.skippedBlocked} Page chặn.`
-        )
-      await refreshAll()
-    } finally {
-      setBusyAction(null)
-    }
+  const handleBlockSingle = async (pg: PosterPageRow): Promise<void> => {
+    if (!activeVia) return
+    await posterApi.addBlockedPages(
+      [{ pageUrl: pg.pageUrl, name: pg.pageName || pg.label }],
+      'Chặn từ Báo Cáo'
+    )
+    const keep = pages.filter((p) => p.pageUrl !== pg.pageUrl)
+    await posterApi.saveAccountPages(
+      activeVia.name,
+      keep.map((p) => ({ id: p.id, pageUrl: p.pageUrl, label: p.label }))
+    )
+    notify(`Đã chặn "${pg.pageName || pg.label || pg.pageUrl}".`)
+    await refreshAll()
   }
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#131312] text-[#EFECE6]">
-      {/* ==================== TOP COMMAND HEADER ==================== */}
+      {/* ==================== TOP HEADER ==================== */}
       <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[#33312D] bg-[#191917] px-3.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <img
@@ -238,16 +265,17 @@ export default function App(): React.JSX.Element {
               <span className="truncate text-sm font-bold tracking-tight text-white">
                 9S FB Studio Poster
               </span>
-              <Pill tone="copper">v2.0.0</Pill>
+              <Pill tone="copper">v3.0.0</Pill>
+              <Pill tone={serverReady ? 'sage' : 'brick'}>
+                {serverReady ? '● Core Ready' : '○ Connecting...'}
+              </Pill>
             </div>
             <div className="truncate text-[10.5px] text-[#9A968E]">
               Lịch sử đã đăng:{' '}
-              <strong className="text-[#EFECE6]">{exchange?.postedHistoryCount ?? 0}</strong>
+              <strong className="text-[#EFECE6]">{exchange?.localHistoryCount ?? 0}</strong>
               {' • '}
-              {exchange?.hasContentPack ? (
-                <span className="text-[#4DB896]">
-                  content-pack.json ({exchange.contentPackCount})
-                </span>
+              {exchange?.contentPackExists ? (
+                <span className="text-[#4DB896]">content-pack.json ({exchange.contentPackCount ?? 0})</span>
               ) : (
                 <span>Chưa có content-pack.json</span>
               )}
@@ -261,11 +289,11 @@ export default function App(): React.JSX.Element {
             className="btn-obs-steel"
             onClick={async () => {
               try {
-                const s = await window.api.importStudioPack(activeViaId)
-                notify(`Nạp Studio: +${s.imported} bài | Trùng: ${s.skippedDuplicate}`)
+                const r = await posterApi.importPack({})
+                notify(`Đã nạp gói từ Reel Studio (${r.contents?.length ?? 0} video).`)
                 await refreshAll()
-              } catch (err) {
-                notify(err instanceof Error ? err.message : String(err), 'err')
+              } catch (e) {
+                notify(e instanceof Error ? e.message : String(e), 'err')
               }
             }}
           >
@@ -275,16 +303,16 @@ export default function App(): React.JSX.Element {
             type="button"
             className="btn-obs"
             onClick={async () => {
-              const p = await window.api.pickFile([
+              const p = await window.desktop?.pickFile([
                 { name: 'JSON / CSV', extensions: ['json', 'csv'] }
               ])
               if (!p) return
               try {
-                const s = await window.api.importExchangeFile({ filePath: p, profileId: activeViaId })
-                notify(`Nạp file: +${s.imported} bài | Trùng: ${s.skippedDuplicate}`)
+                const r = await posterApi.importPack({ filePath: p })
+                notify(`Đã nạp file JSON/CSV (${r.contents?.length ?? 0} video).`)
                 await refreshAll()
-              } catch (err) {
-                notify(err instanceof Error ? err.message : String(err), 'err')
+              } catch (e) {
+                notify(e instanceof Error ? e.message : String(e), 'err')
               }
             }}
           >
@@ -294,9 +322,12 @@ export default function App(): React.JSX.Element {
             type="button"
             className="btn-obs-sage"
             onClick={async () => {
-              const out = await window.api.exportStudioReport()
-              notify(`Đã xuất báo cáo về Studio: ${out}`)
-              await refreshAll()
+              try {
+                const r = await posterApi.exportReport()
+                notify(`Đã xuất báo cáo về Studio: ${r.postedReportFile || r.file || 'OK'}`)
+              } catch (e) {
+                notify(e instanceof Error ? e.message : String(e), 'err')
+              }
             }}
           >
             <Check className="h-3 w-3" /> Xuất báo cáo Studio
@@ -305,8 +336,16 @@ export default function App(): React.JSX.Element {
             type="button"
             className="btn-obs"
             onClick={async () => {
-              const saved = await window.api.downloadReportJson()
-              if (saved) notify(`Đã lưu JSON: ${saved}`)
+              try {
+                const content = await posterApi.downloadReportRaw()
+                const saved = await window.desktop.saveJson({
+                  defaultName: `9s-fb-report-${new Date().toISOString().slice(0, 10)}.json`,
+                  content
+                })
+                if (saved) notify(`Đã lưu JSON: ${saved}`)
+              } catch (e) {
+                notify(e instanceof Error ? e.message : String(e), 'err')
+              }
             }}
           >
             <Download className="h-3 w-3" /> Tải JSON
@@ -314,10 +353,10 @@ export default function App(): React.JSX.Element {
 
           <div className="mx-0.5 h-5 w-px bg-[#33312D]" />
 
-          <button type="button" className="btn-obs" onClick={() => void window.api.openPosterDir()}>
+          <button type="button" className="btn-obs" onClick={() => void posterApi.openFolder('poster')}>
             <FolderOpen className="h-3 w-3" /> Thư mục Poster
           </button>
-          <button type="button" className="btn-obs" onClick={() => void window.api.openExchangeDir()}>
+          <button type="button" className="btn-obs" onClick={() => void posterApi.openFolder('exchange')}>
             <FolderOpen className="h-3 w-3" /> Trao đổi
           </button>
           <button type="button" className="btn-obs" onClick={() => setProxyTestOpen(true)}>
@@ -327,14 +366,16 @@ export default function App(): React.JSX.Element {
             type="button"
             className="btn-obs"
             onClick={async () => {
-              const r = await window.api.checkUpdate()
-              if (r.hasUpdate) {
-                notify(`Có bản mới v${r.latestVersion}! Đang mở trang Releases.`)
-                await window.api.openUrl(r.releaseUrl)
-              } else if (r.error) {
-                notify(r.error, 'err')
-              } else {
-                notify(`Đang dùng bản mới nhất v${r.currentVersion}.`)
+              try {
+                const r = await posterApi.checkUpdate()
+                if (r.hasUpdate) {
+                  notify(`Có bản mới v${r.latestVersion}!`)
+                  await window.desktop.openUrl(r.releaseUrl)
+                } else {
+                  notify(`Đang dùng bản mới nhất v${r.currentVersion}.`)
+                }
+              } catch (e) {
+                notify(e instanceof Error ? e.message : String(e), 'err')
               }
             }}
           >
@@ -346,11 +387,11 @@ export default function App(): React.JSX.Element {
       {/* ==================== 2-PANE MAIN WORKSPACE ==================== */}
       <div className="flex min-h-0 flex-1">
         {/* LEFT RAIL: VERTICAL VIA LIST */}
-        <aside className="flex w-[304px] shrink-0 flex-col border-r border-[#33312D] bg-[#191917]">
+        <aside className="flex w-[308px] shrink-0 flex-col border-r border-[#33312D] bg-[#191917]">
           <div className="space-y-2 border-b border-[#33312D] bg-[#161614] p-2.5">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider text-[#9A968E]">
-                Danh sách VIA ({profiles.length})
+                Danh sách VIA ({accounts.length})
               </span>
               <button
                 type="button"
@@ -367,11 +408,16 @@ export default function App(): React.JSX.Element {
               <button
                 type="button"
                 className="btn-obs-steel"
-                onClick={() => {
-                  const targets = checkedViaIds.length > 0 ? checkedViaIds : activeViaId ? [activeViaId] : []
+                onClick={async () => {
+                  const targets =
+                    checkedViaNames.length > 0 ? checkedViaNames : activeViaName ? [activeViaName] : []
                   if (targets.length === 0) return notify('Hãy tích chọn ít nhất 1 VIA.', 'err')
-                  void window.api.checkVias(targets)
-                  notify(`Đang Check ${targets.length} VIA...`)
+                  for (const n of targets) {
+                    await posterApi.runAccountAction(n, 'check-pages').catch((e) =>
+                      notify(`${n}: ${e.message}`, 'err')
+                    )
+                  }
+                  notify(`Đã gửi lệnh Check cho ${targets.length} VIA.`)
                 }}
               >
                 <Search className="h-3 w-3" /> Check VIA tích
@@ -379,11 +425,16 @@ export default function App(): React.JSX.Element {
               <button
                 type="button"
                 className="btn-obs-sage"
-                onClick={() => {
-                  const targets = checkedViaIds.length > 0 ? checkedViaIds : activeViaId ? [activeViaId] : []
+                onClick={async () => {
+                  const targets =
+                    checkedViaNames.length > 0 ? checkedViaNames : activeViaName ? [activeViaName] : []
                   if (targets.length === 0) return notify('Hãy tích chọn ít nhất 1 VIA.', 'err')
-                  void window.api.runSheetVias(targets)
-                  notify(`Đang chạy Sheet cho ${targets.length} VIA...`)
+                  try {
+                    const r = await posterApi.runAllSheets(targets)
+                    notify(`Đã chạy Sheet: ${r.started.length} VIA (bỏ qua: ${r.skipped.length}).`)
+                  } catch (e) {
+                    notify(e instanceof Error ? e.message : String(e), 'err')
+                  }
                 }}
               >
                 <Play className="h-3 w-3" /> Chạy Sheet tích
@@ -394,8 +445,8 @@ export default function App(): React.JSX.Element {
               <button
                 type="button"
                 className="btn-obs-brick"
-                onClick={() => {
-                  void window.api.stopAllVias()
+                onClick={async () => {
+                  await posterApi.stopAll()
                   notify('Đã gửi lệnh dừng tất cả VIA.')
                 }}
               >
@@ -405,49 +456,33 @@ export default function App(): React.JSX.Element {
           </div>
 
           <div className="flex-1 space-y-2 overflow-y-auto p-2.5">
-            {profiles.length === 0 ? (
+            {accounts.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[#3A3833] bg-[#201F1D] p-6 text-center text-xs text-[#9A968E]">
-                Chưa có VIA nào. Bấm <strong>+ Thêm VIA</strong> để tạo hồ sơ Chrome đầu tiên.
+                Chưa có VIA nào. Bấm <strong>+ Thêm VIA</strong> để tạo nick Facebook đầu tiên.
               </div>
             ) : (
-              profiles.map((p) => {
-                const isActive = p.id === activeViaId
-                const isChecked = checkedViaIds.includes(p.id)
-                const stats = pageStatsForVia(p.id)
-                const rs = runStates[p.id]
-                const done = rs?.running ? rs.done : p.lastRunTotal
-                const total = rs?.running ? rs.total : p.lastRunTotal
-                const ok = rs?.running ? rs.ok : p.lastRunOk
-                const warn = rs?.running ? rs.warn : p.lastRunWarn
-                const fail = rs?.running ? rs.fail : p.lastRunFail
-                const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0
+              accounts.map((acc) => {
+                const isActive = acc.name === activeViaName
+                const isChecked = checkedViaNames.includes(acc.name)
+                const pc = acc.pageCheckSummary
+                const prog = acc.sheetProgress
+                const pct = prog.total > 0 ? Math.min(100, Math.round((prog.done / prog.total) * 100)) : 0
 
-                const pillTone =
-                  rs?.checkpoint || p.status === 'checkpoint'
-                    ? 'amber'
-                    : rs?.running
-                      ? 'steel'
-                      : p.loginState === 'logged_in'
-                        ? 'sage'
-                        : 'amber'
-                const pillLabel =
-                  rs?.checkpoint || p.status === 'checkpoint'
-                    ? 'Cần xác minh'
-                    : rs?.running
-                      ? rs.mode === 'check'
-                        ? 'Đang Check'
-                        : 'Đang chạy'
-                      : p.loginState === 'logged_in'
-                        ? '● Chrome OK'
-                        : 'Chưa login'
+                const pillTone = acc.running
+                  ? 'steel'
+                  : acc.hasProfile
+                    ? 'sage'
+                    : 'amber'
+                const pillLabel = acc.running
+                  ? acc.runMode || 'Đang chạy'
+                  : acc.hasProfile
+                    ? '● Chrome OK'
+                    : 'Chưa login'
 
                 return (
                   <div
-                    key={p.id}
-                    onClick={() => {
-                      setActiveViaId(p.id)
-                      setSelectedPageIds([])
-                    }}
+                    key={acc.name}
+                    onClick={() => setActiveViaName(acc.name)}
                     className={cn(
                       'cursor-pointer space-y-2 rounded-xl border-[1.5px] p-2.5 transition',
                       isActive
@@ -462,28 +497,41 @@ export default function App(): React.JSX.Element {
                           checked={isChecked}
                           onClick={(e) => e.stopPropagation()}
                           onChange={() =>
-                            setCheckedViaIds((prev) =>
-                              prev.includes(p.id) ? prev.filter((x) => x !== p.id) : [...prev, p.id]
+                            setCheckedViaNames((prev) =>
+                              prev.includes(acc.name)
+                                ? prev.filter((x) => x !== acc.name)
+                                : [...prev, acc.name]
                             )
                           }
-                          aria-label={`Chọn VIA ${p.name}`}
+                          aria-label={`Chọn VIA ${acc.name}`}
                         />
-                        <span className="truncate">{p.name}</span>
+                        <span className="truncate">{acc.name}</span>
+                        {acc.hasMeoExt && (
+                          <span className="rounded bg-[#173028] px-1 py-0.5 text-[9px] font-semibold text-[#4DB896]">
+                            Meo
+                          </span>
+                        )}
                       </div>
                       <Pill tone={pillTone}>{pillLabel}</Pill>
                     </div>
 
                     <div className="text-[10.5px] leading-relaxed text-[#9A968E]">
-                      Page: <strong className="text-[#EFECE6]">{stats.total}</strong> • Nghỉ{' '}
-                      <strong className="text-[#EFECE6]">{p.delaySeconds}s</strong> • Cách{' '}
-                      <strong className="text-[#EFECE6]">{p.minCooldownHours}h</strong>
-                      <br />
-                      Còn: <strong className="text-[#EFECE6]">{stats.alive}</strong> •{' '}
-                      <span className="text-[#E5A94C]">Reach: {stats.reach}</span> •{' '}
-                      <span className="text-[#E06262]">Mất: {stats.dead}</span>
+                      Page: <strong className="text-[#EFECE6]">{acc.savedPagesCount}</strong> • Nghỉ{' '}
+                      <strong className="text-[#EFECE6]">{acc.delaySeconds}s</strong> • Cách{' '}
+                      <strong className="text-[#EFECE6]">{acc.minHoursBetweenPosts}h</strong>
+                      {pc && (
+                        <>
+                          <br />
+                          Còn: <strong className="text-[#EFECE6]">{pc.admin ?? 0}</strong> •{' '}
+                          <span className="text-[#E5A94C]">Reach: {pc.hot ?? 0}</span> •{' '}
+                          <span className="text-[#E06262]">
+                            Mất/Lỗi: {(pc.missing ?? 0) + (pc.error ?? 0)}
+                          </span>
+                        </>
+                      )}
                     </div>
 
-                    {(total > 0 || rs?.running) && (
+                    {prog.total > 0 && (
                       <div className="space-y-1">
                         <div className="h-1.5 overflow-hidden rounded-full bg-[#2D2B27]">
                           <div
@@ -493,12 +541,12 @@ export default function App(): React.JSX.Element {
                         </div>
                         <div className="flex justify-between text-[10.5px] font-semibold">
                           <span className="text-[#9A968E]">
-                            Đã chạy: <span className="text-[#EFECE6]">{done}</span>
+                            Đã chạy: <span className="text-[#EFECE6]">{prog.done}</span>
                           </span>
                           <span>
-                            <span className="text-[#4DB896]">{ok}✓</span> ·{' '}
-                            <span className="text-[#E5A94C]">{warn}⚠</span> ·{' '}
-                            <span className="text-[#E06262]">{fail}✗</span>
+                            <span className="text-[#4DB896]">{prog.done}✓</span> ·{' '}
+                            <span className="text-[#E5A94C]">{prog.skipped}⚠</span> ·{' '}
+                            <span className="text-[#E06262]">{prog.error}✗</span>
                           </span>
                         </div>
                       </div>
@@ -510,11 +558,10 @@ export default function App(): React.JSX.Element {
                         className="btn-obs px-1.5 py-1 text-[10.5px]"
                         onClick={async () => {
                           try {
-                            await window.api.openLogin(p.id)
-                            notify(`Đã mở Chrome cho "${p.name}".`)
-                            await refreshAll()
-                          } catch (err) {
-                            notify(err instanceof Error ? err.message : String(err), 'err')
+                            await posterApi.runAccountAction(acc.name, 'login')
+                            notify(`Đã mở cửa sổ Login Chrome cho "${acc.name}".`)
+                          } catch (e) {
+                            notify(e instanceof Error ? e.message : String(e), 'err')
                           }
                         }}
                       >
@@ -523,15 +570,21 @@ export default function App(): React.JSX.Element {
                       <button
                         type="button"
                         className="btn-obs-amber px-1.5 py-1 text-[10.5px]"
-                        onClick={() => setCookieVia(p)}
+                        onClick={() => setCookieVia(acc)}
                       >
                         <Cookie className="h-3 w-3" /> Cookie
                       </button>
                       <button
                         type="button"
                         className="btn-obs px-1.5 py-1 text-[10.5px]"
-                        onClick={() => setExtVia(p)}
-                        title={p.extensionDir || 'Chưa gắn Extension'}
+                        onClick={async () => {
+                          try {
+                            await posterApi.runAccountAction(acc.name, 'extensions')
+                            notify(`Đã mở cửa sổ cài Extension cho "${acc.name}".`)
+                          } catch (e) {
+                            notify(e instanceof Error ? e.message : String(e), 'err')
+                          }
+                        }}
                       >
                         <Puzzle className="h-3 w-3" /> Ext
                       </button>
@@ -539,7 +592,7 @@ export default function App(): React.JSX.Element {
                         type="button"
                         className="btn-obs px-1.5 py-1 text-[10.5px]"
                         onClick={() => {
-                          setEditingVia(p)
+                          setEditingVia(acc)
                           setEditViaOpen(true)
                         }}
                       >
@@ -548,9 +601,13 @@ export default function App(): React.JSX.Element {
                       <button
                         type="button"
                         className="btn-obs-steel px-1.5 py-1 text-[10.5px]"
-                        onClick={() => {
-                          void window.api.checkVias([p.id])
-                          notify(`Đang Check Page của "${p.name}"...`)
+                        onClick={async () => {
+                          try {
+                            await posterApi.runAccountAction(acc.name, 'check-pages')
+                            notify(`Đang Check Page cho "${acc.name}"...`)
+                          } catch (e) {
+                            notify(e instanceof Error ? e.message : String(e), 'err')
+                          }
                         }}
                       >
                         <Search className="h-3 w-3" /> Check
@@ -558,7 +615,7 @@ export default function App(): React.JSX.Element {
                       <button
                         type="button"
                         className="btn-obs-sage px-1.5 py-1 text-[10.5px]"
-                        onClick={() => setReportVia(p)}
+                        onClick={() => setReportVia(acc)}
                       >
                         <TrendingUp className="h-3 w-3" /> Báo cáo
                       </button>
@@ -568,11 +625,11 @@ export default function App(): React.JSX.Element {
                       className="flex items-center gap-1 border-t border-dashed border-[#33312D] pt-2"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {rs?.running ? (
+                      {acc.running ? (
                         <button
                           type="button"
                           className="btn-obs-brick flex-1 py-1 text-[11px]"
-                          onClick={() => void window.api.stopVia(p.id)}
+                          onClick={() => void posterApi.runAccountAction(acc.name, 'stop')}
                         >
                           <Square className="h-3 w-3" /> Dừng
                         </button>
@@ -583,9 +640,13 @@ export default function App(): React.JSX.Element {
                             'flex-1 py-1 text-[11px]',
                             isActive ? 'btn-obs-primary' : 'btn-obs-sage'
                           )}
-                          onClick={() => {
-                            void window.api.runSheetVias([p.id])
-                            notify(`Đang chạy Sheet cho "${p.name}"...`)
+                          onClick={async () => {
+                            try {
+                              await posterApi.runAccountAction(acc.name, 'run-sheet')
+                              notify(`Đã chạy Sheet cho "${acc.name}".`)
+                            } catch (e) {
+                              notify(e instanceof Error ? e.message : String(e), 'err')
+                            }
                           }}
                         >
                           <Play className="h-3 w-3" /> Chạy Sheet
@@ -594,10 +655,14 @@ export default function App(): React.JSX.Element {
                       <button
                         type="button"
                         className="btn-obs px-2 py-1 text-[11px]"
-                        title="Mở Google Sheet của VIA"
-                        onClick={() => {
-                          if (!p.sheetUrl) return notify('VIA này chưa gắn Link Google Sheet.', 'err')
-                          void window.api.openUrl(p.sheetUrl)
+                        title="Mở Chrome thường của VIA này (dùng Meofb)"
+                        onClick={async () => {
+                          try {
+                            await posterApi.runAccountAction(acc.name, 'open-chrome')
+                            notify(`Đã mở Chrome cho "${acc.name}".`)
+                          } catch (e) {
+                            notify(e instanceof Error ? e.message : String(e), 'err')
+                          }
                         }}
                       >
                         <ExternalLink className="h-3 w-3" /> Mở
@@ -607,9 +672,13 @@ export default function App(): React.JSX.Element {
                         className="btn-obs-brick px-2 py-1 text-[11px]"
                         title="Xóa VIA"
                         onClick={async () => {
-                          await window.api.deleteProfile(p.id)
-                          notify(`Đã xóa VIA "${p.name}".`)
-                          await refreshAll()
+                          try {
+                            await posterApi.deleteAccount(acc.name)
+                            notify(`Đã xóa VIA "${acc.name}".`)
+                            await refreshAll()
+                          } catch (e) {
+                            notify(e instanceof Error ? e.message : String(e), 'err')
+                          }
                         }}
                       >
                         <Trash2 className="h-3 w-3" />
@@ -622,83 +691,99 @@ export default function App(): React.JSX.Element {
           </div>
         </aside>
 
-        {/* MAIN FULL-WIDTH PANE: BÁO CÁO (No right Video pane, No TB column!) */}
+        {/* MAIN FULL-WIDTH PANE: BÁO CÁO (NO right Video pane, NO TB column!) */}
         <section className="flex min-w-0 flex-1 flex-col bg-[#131312]">
           <div className="space-y-2.5 border-b border-[#33312D] bg-[#181816] px-4 py-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h1 className="text-[15px] font-bold text-white">Báo Cáo</h1>
                 {activeVia && <Pill tone="copper">{activeVia.name}</Pill>}
-                <Pill tone="steel">{viaPagesAll.length} Page</Pill>
+                <Pill tone="steel">{pages.length} Page</Pill>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#9A968E]">
                 <span>
-                  Hiển thị: <strong className="text-[#EFECE6]">{filteredPages.length}/{viaPagesAll.length}</strong>
+                  Hiển thị: <strong className="text-[#EFECE6]">{filteredPages.length}/{pages.length}</strong>
                 </span>
                 <span>
-                  • Đã chọn: <strong className="text-[#EFECE6]">{selectedPageIds.length}</strong>
+                  • Đã chọn: <strong className="text-[#EFECE6]">{selectedPageUrls.length}</strong>
                 </span>
-                <span className="text-[#4DB896]">
-                  • Còn: {viaPagesAll.filter((f) => f.pageStatus !== 'dead' && f.pageStatus !== 'error').length}
-                </span>
-                <span className="text-[#E5A94C]">
-                  • Reach: {viaPagesAll.filter((f) => f.pageStatus === 'reach').length}
-                </span>
-                <span className="text-[#E06262]">
-                  • Đang chặn: {blockedPages.length}
-                </span>
+                <span className="text-[#4DB896]">• Còn: {aliveCount}</span>
+                <span className="text-[#E5A94C]">• Reach: {reachCount}</span>
+                <span className="text-[#E06262]">• Chặn: {blocked.length}</span>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                disabled={busyAction !== null}
+                disabled={!activeVia || busyAction !== null}
                 className="btn-obs-steel"
-                onClick={() => void handleLoadPagesFromSheet()}
+                onClick={async () => {
+                  if (!activeVia) return
+                  setBusyAction('sheet')
+                  try {
+                    const r = await posterApi.importPagesFromSheet(activeVia.name)
+                    notify(
+                      `Nạp Sheet: ${r.pages?.length ?? 0} Page (bỏ qua ${r.blockedSkipped ?? 0} Page chặn).`
+                    )
+                    await refreshAll()
+                  } catch (e) {
+                    notify(e instanceof Error ? e.message : String(e), 'err')
+                  } finally {
+                    setBusyAction(null)
+                  }
+                }}
               >
-                <FileSpreadsheet className="h-3 w-3" /> Nạp Page từ Sheet
+                <FileSpreadsheet className="h-3 w-3" /> {busyAction === 'sheet' ? 'Đang nạp...' : 'Nạp Page từ Sheet'}
               </button>
               <button
                 type="button"
-                disabled={busyAction !== null}
+                disabled={!activeVia || busyAction !== null}
                 className="btn-obs-sage"
-                onClick={() => void handleScanPagesFromVia()}
+                onClick={async () => {
+                  if (!activeVia) return
+                  setBusyAction('via')
+                  try {
+                    const r = await posterApi.importPagesFromVia(activeVia.name)
+                    notify(
+                      `Nạp từ VIA: ${r.pages?.length ?? 0} Page (bỏ qua ${r.blockedSkipped ?? 0} Page chặn).`
+                    )
+                    await refreshAll()
+                  } catch (e) {
+                    notify(e instanceof Error ? e.message : String(e), 'err')
+                  } finally {
+                    setBusyAction(null)
+                  }
+                }}
               >
-                <Search className="h-3 w-3" /> Nạp Page từ VIA
+                <Search className="h-3 w-3" /> {busyAction === 'via' ? 'Đang quét...' : 'Nạp Page từ VIA'}
               </button>
-              <button type="button" className="btn-obs" onClick={() => setPasteOpen(true)}>
+              <button
+                type="button"
+                disabled={!activeVia}
+                className="btn-obs"
+                onClick={() => setPasteOpen(true)}
+              >
                 Dán list Page
               </button>
-              <button type="button" className="btn-obs-primary" onClick={() => setCreatePageOpen(true)}>
-                <Plus className="h-3 w-3" /> Tạo Page
-              </button>
               <button
                 type="button"
+                disabled={!activeVia}
                 className="btn-obs-amber"
-                onClick={async () => {
-                  const n = await window.api.deleteDeadOrZeroPages(activeViaId)
-                  notify(`Đã xóa ${n} Page Mất / 0 view.`)
-                  await refreshAll()
-                }}
+                onClick={() => void handleDeleteDeadOrZero()}
               >
                 Xóa Mất/0v
               </button>
               <button type="button" className="btn-obs-brick" onClick={() => setBlocklistOpen(true)}>
-                <Ban className="h-3 w-3" /> Chặn ({blockedPages.length})
+                <Ban className="h-3 w-3" /> Chặn ({blocked.length})
               </button>
-              {selectedPageIds.length > 0 && (
+              {selectedPageUrls.length > 0 && (
                 <button
                   type="button"
                   className="btn-obs-brick"
-                  onClick={async () => {
-                    const n = await window.api.deleteFanpages(selectedPageIds)
-                    setSelectedPageIds([])
-                    notify(`Đã xóa ${n} Page đã tích.`)
-                    await refreshAll()
-                  }}
+                  onClick={() => void handleDeleteSelectedPages()}
                 >
-                  <Trash2 className="h-3 w-3" /> Xóa đã tích ({selectedPageIds.length})
+                  <Trash2 className="h-3 w-3" /> Xóa đã tích ({selectedPageUrls.length})
                 </button>
               )}
             </div>
@@ -710,8 +795,8 @@ export default function App(): React.JSX.Element {
                 className="input-obs py-1 text-[11.5px]"
               >
                 <option value="all">Tất cả Page</option>
-                <option value="alive">Còn hoạt động</option>
-                <option value="reach">Reach (≥200 view)</option>
+                <option value="alive">Còn</option>
+                <option value="reach">Reach</option>
                 <option value="dead">Mất / Lỗi</option>
                 <option value="zero">0 view</option>
               </select>
@@ -723,54 +808,52 @@ export default function App(): React.JSX.Element {
                 <option value="sheet">Thứ tự Sheet</option>
                 <option value="max_view">Max View ↓</option>
                 <option value="oldest">Cuối cũ nhất</option>
-                <option value="follow">Follow ↓</option>
               </select>
               <input
                 type="search"
                 value={pageQuery}
                 onChange={(e) => setPageQuery(e.target.value)}
-                placeholder="Tìm tên Page, URL hoặc Page ID..."
+                placeholder="Tìm tên Page, URL hoặc ID..."
                 className="input-obs min-w-[200px] flex-1 py-1 text-[11.5px]"
               />
               <button
                 type="button"
                 className="btn-obs"
-                onClick={() => setSelectedPageIds(filteredPages.map((p) => p.id))}
+                onClick={() => setSelectedPageUrls(filteredPages.map((p) => p.pageUrl))}
               >
                 ✓ Hết (lọc)
               </button>
-              <button type="button" className="btn-obs" onClick={() => setSelectedPageIds([])}>
+              <button type="button" className="btn-obs" onClick={() => setSelectedPageUrls([])}>
                 Bỏ (lọc)
               </button>
             </div>
           </div>
 
-          {/* Sticky High-Density Báo Cáo Table (NO TB Column!) */}
+          {/* Sticky High-Density Báo Cáo Table (NO TB column!) */}
           <div
             tabIndex={0}
             role="region"
             aria-label="Bảng Báo Cáo Fanpages"
             className="table-wrapper flex-1"
           >
-            <table className="w-full min-w-[780px] border-separate border-spacing-0 text-left text-xs">
+            <table className="w-full min-w-[740px] border-separate border-spacing-0 text-left text-xs">
               <thead>
                 <tr className="bg-[#1D1C1A] text-[10.5px] font-bold uppercase tracking-wider text-[#9A968E]">
                   <th className="w-9 border-b border-[#33312D] px-3 py-2.5">
                     <input
                       type="checkbox"
-                      checked={allFilteredSelected}
+                      checked={allFilteredChecked}
                       onChange={() =>
-                        setSelectedPageIds(
-                          allFilteredSelected ? [] : filteredPages.map((p) => p.id)
+                        setSelectedPageUrls(
+                          allFilteredChecked ? [] : filteredPages.map((p) => p.pageUrl)
                         )
                       }
                       aria-label="Chọn tất cả Page"
                     />
                   </th>
                   <th className="border-b border-[#33312D] px-3 py-2.5">Page</th>
-                  <th className="border-b border-[#33312D] px-3 py-2.5">Follow</th>
                   <th className="border-b border-[#33312D] px-3 py-2.5">3 bài gần</th>
-                  <th className="border-b border-[#33312D] px-3 py-2.5">Max view / Tăng mạnh</th>
+                  <th className="border-b border-[#33312D] px-3 py-2.5">Max view</th>
                   <th className="border-b border-[#33312D] px-3 py-2.5">Cuối</th>
                   <th className="border-b border-[#33312D] px-3 py-2.5">TT</th>
                   <th className="border-b border-[#33312D] px-3 py-2.5 text-right">Video / Chặn</th>
@@ -779,90 +862,80 @@ export default function App(): React.JSX.Element {
               <tbody>
                 {filteredPages.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-14 text-center text-[#9A968E]">
-                      Chưa có Fanpage nào cho VIA này. Hãy bấm <strong>Nạp Page từ Sheet</strong>,{' '}
-                      <strong>Nạp Page từ VIA</strong>, <strong>Dán list Page</strong> hoặc{' '}
-                      <strong>+ Tạo Page</strong>.
+                    <td colSpan={7} className="px-4 py-14 text-center text-[#9A968E]">
+                      {activeVia
+                        ? `Chưa có Page nào cho "${activeVia.name}". Bấm "Nạp Page từ Sheet", "Nạp Page từ VIA" hoặc "Dán list Page".`
+                        : 'Hãy bấm "+ Thêm VIA" ở cột trái để bắt đầu.'}
                     </td>
                   </tr>
                 ) : (
-                  filteredPages.map((fp) => {
-                    const checked = selectedPageIds.includes(fp.id)
-                    const statusTone =
-                      fp.pageStatus === 'dead' || fp.pageStatus === 'error'
-                        ? 'brick'
-                        : fp.pageStatus === 'reach'
-                          ? 'amber'
-                          : 'sage'
-                    const statusLabel =
-                      fp.pageStatus === 'dead'
+                  filteredPages.map((pg) => {
+                    const checked = selectedPageUrls.includes(pg.pageUrl)
+                    const reach = isReachPage(pg)
+                    const dead = isDeadStatus(pg.status)
+                    const statusTone = dead ? 'brick' : reach ? 'amber' : pg.status ? 'sage' : 'muted'
+                    const statusLabel = dead
+                      ? pg.status === 'missing'
                         ? 'Mất'
-                        : fp.pageStatus === 'error'
-                          ? 'Lỗi'
-                          : fp.pageStatus === 'reach'
-                            ? 'Reach'
-                            : 'Còn'
+                        : 'Lỗi'
+                      : reach
+                        ? 'Reach'
+                        : pg.status
+                          ? 'Còn'
+                          : '—'
+                    const displayName = pg.pageName || pg.label || pg.pageUrl.replace(/^https?:\/\/(www\.)?facebook\.com\//i, '')
 
                     return (
-                      <tr key={fp.id} className="hover:bg-[#1B1A18]">
+                      <tr key={pg.pageUrl} className="hover:bg-[#1B1A18]">
                         <td className="border-b border-[#242320] px-3 py-2.5">
                           <input
                             type="checkbox"
                             checked={checked}
                             onChange={() =>
-                              setSelectedPageIds((prev) =>
-                                prev.includes(fp.id) ? prev.filter((x) => x !== fp.id) : [...prev, fp.id]
+                              setSelectedPageUrls((prev) =>
+                                prev.includes(pg.pageUrl)
+                                  ? prev.filter((x) => x !== pg.pageUrl)
+                                  : [...prev, pg.pageUrl]
                               )
                             }
-                            aria-label={`Chọn Page ${fp.name}`}
+                            aria-label={`Chọn Page ${displayName}`}
                           />
                         </td>
-                        <td className="max-w-[260px] border-b border-[#242320] px-3 py-2.5">
+                        <td className="max-w-[290px] border-b border-[#242320] px-3 py-2.5">
                           <button
                             type="button"
-                            onClick={() => void window.api.openUrl(fp.url)}
+                            onClick={() => void window.desktop?.openUrl(pg.pageUrl)}
                             className="truncate font-semibold text-[#EFECE6] hover:text-[#F0936E] hover:underline"
                           >
-                            {fp.name}
+                            {displayName}
                           </button>
-                          <div className="truncate font-mono text-[10.5px] text-[#9A968E]" title={fp.url}>
-                            {fp.pageId ? `id=${fp.pageId}` : fp.url.replace(/^https?:\/\/(www\.)?facebook\.com\//i, '')}
+                          <div className="truncate font-mono text-[10.5px] text-[#9A968E]" title={pg.pageUrl}>
+                            {pg.pageUrl.replace(/^https?:\/\/(www\.)?facebook\.com\//i, '')}
                           </div>
                         </td>
-                        <td className="border-b border-[#242320] px-3 py-2.5 font-mono text-[#D4CFC6]">
-                          {formatNumber(fp.followerCount)}
-                        </td>
                         <td className="border-b border-[#242320] px-3 py-2.5 font-mono text-[11.5px] text-[#D4CFC6] whitespace-nowrap">
-                          {[fp.recentPost1Views, fp.recentPost2Views, fp.recentPost3Views]
-                            .map((v) => (v === null ? '—' : formatNumber(v)))
-                            .join(' · ')}
+                          {pg.recentLabels && pg.recentLabels.length > 0
+                            ? pg.recentLabels.slice(0, 3).join(' · ')
+                            : '—'}
                         </td>
                         <td className="border-b border-[#242320] px-3 py-2.5 whitespace-nowrap">
-                          {fp.maxView !== null || fp.topGrowthPostUrl ? (
+                          {pg.maxViews > 0 ? (
                             <div className="inline-flex items-center gap-1.5">
                               <strong className="font-mono text-[#EFECE6]">
-                                {formatNumber(fp.topGrowthViews ?? fp.maxView)}
+                                {formatNumber(pg.maxViews)}
                               </strong>
-                              {!fp.topGrowthIsBaseline && fp.topGrowthDelta !== null && fp.topGrowthDelta > 0 ? (
-                                <button
-                                  type="button"
-                                  onClick={() => fp.topGrowthPostUrl && void window.api.openUrl(fp.topGrowthPostUrl)}
-                                  title={fp.topGrowthPostTitle || 'Mở bài tăng mạnh nhất'}
-                                >
-                                  <Pill tone="sage">+{formatNumber(fp.topGrowthDelta)} tăng</Pill>
-                                </button>
-                              ) : fp.pageStatus === 'reach' ? (
+                              {reach && (
                                 <Pill tone="amber">
                                   <Zap className="h-2.5 w-2.5" /> Reach
                                 </Pill>
-                              ) : null}
+                              )}
                             </div>
                           ) : (
                             <span className="text-[#757169]">—</span>
                           )}
                         </td>
                         <td className="border-b border-[#242320] px-3 py-2.5 font-semibold text-[#4DB896] whitespace-nowrap">
-                          {formatHoursAgo(fp.lastPostAt)}
+                          {formatLastHours(pg.lastPostHoursAgo)}
                         </td>
                         <td className="border-b border-[#242320] px-3 py-2.5">
                           <Pill tone={statusTone}>{statusLabel}</Pill>
@@ -872,28 +945,14 @@ export default function App(): React.JSX.Element {
                             <button
                               type="button"
                               className="btn-obs"
-                              onClick={async () => {
-                                const list = await window.api.listReelsByFanpage(fp.id)
-                                setReelsList(list)
-                                setReelsModalPage(fp)
-                              }}
-                              title="Xem kho Reels đã quét"
+                              onClick={() => setReelsPage(pg)}
                             >
-                              <Film className="h-3 w-3" /> Reels{fp.reelsCountCached > 0 ? ` (${fp.reelsCountCached})` : ''}
+                              <Film className="h-3 w-3" /> Reels
                             </button>
                             <button
                               type="button"
                               className="btn-obs-brick"
-                              onClick={async () => {
-                                await window.api.setFanpageBlocked({
-                                  id: fp.id,
-                                  blocked: true,
-                                  reason: 'Chặn từ Báo Cáo'
-                                })
-                                notify(`Đã chặn "${fp.name}".`)
-                                await refreshAll()
-                              }}
-                              title="Chặn Page khỏi danh sách đăng & quét"
+                              onClick={() => void handleBlockSingle(pg)}
                             >
                               Chặn
                             </button>
@@ -910,14 +969,16 @@ export default function App(): React.JSX.Element {
       </div>
 
       {/* ==================== FOOTER STATUS BAR ==================== */}
-      <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[#33312D] bg-[#191917] px-3.5 text-[11px] text-[#9A968E]">
+      <footer className="flex h-7 shrink-0 items-center justify-between gap-4 border-t border-[#33312D] bg-[#191917] px-3.5 text-[11px] text-[#9A968E]">
         <div className="truncate">
           Đang làm việc:{' '}
           <strong className="text-[#F0936E]">{activeVia?.name || 'Chưa chọn VIA'}</strong>
           {' • '}
-          <span className={anyRunning ? 'text-[#4DB896]' : ''}>{activeStepText}</span>
+          <span className={anyRunning ? 'text-[#4DB896]' : ''}>
+            {latestLog ? `[${latestLog.name}] ${latestLog.text}` : 'Sẵn sàng'}
+          </span>
         </div>
-        <div className="hidden shrink-0 truncate font-mono text-[10px] sm:block">
+        <div className="hidden shrink-0 font-mono text-[10px] sm:block">
           {exchange?.exchangeDir || ''}
         </div>
       </footer>
@@ -925,67 +986,51 @@ export default function App(): React.JSX.Element {
       {/* ==================== MODALS ==================== */}
       <EditViaModal
         open={editViaOpen}
-        profile={editingVia}
+        account={editingVia}
         onClose={() => setEditViaOpen(false)}
-        onSaved={refreshAll}
-        onDeleted={refreshAll}
-        onNotify={notify}
-      />
-      <CookieModal
-        profile={cookieVia}
-        onClose={() => setCookieVia(null)}
         onDone={refreshAll}
         onNotify={notify}
       />
-      <ExtensionModal
-        profile={extVia}
-        onClose={() => setExtVia(null)}
+      <CookieModal
+        account={cookieVia}
+        onClose={() => setCookieVia(null)}
         onDone={refreshAll}
         onNotify={notify}
       />
       <PastePagesModal
         open={pasteOpen}
-        profile={activeVia}
+        account={activeVia}
+        existingPages={pages}
         onClose={() => setPasteOpen(false)}
-        onDone={refreshAll}
-        onNotify={notify}
-      />
-      <CreatePageModal
-        open={createPageOpen}
-        profile={activeVia}
-        onClose={() => setCreatePageOpen(false)}
         onDone={refreshAll}
         onNotify={notify}
       />
       <BlocklistModal
         open={blocklistOpen}
-        blockedPages={blockedPages}
+        blocked={blocked}
         onClose={() => setBlocklistOpen(false)}
         onRefresh={refreshAll}
         onNotify={notify}
       />
       <ReelsViewerModal
-        fanpage={reelsModalPage}
-        reels={reelsList}
-        onClose={() => setReelsModalPage(null)}
+        page={reelsPage}
+        accountName={activeVia?.name || ''}
+        onClose={() => setReelsPage(null)}
+        onNotify={notify}
       />
       <ViaReportModal
-        profile={reportVia}
-        logs={logs}
-        queueItems={queueItems}
+        account={reportVia}
+        liveLogs={liveLogs}
         onClose={() => setReportVia(null)}
         onRefresh={refreshAll}
         onNotify={notify}
       />
       <ProxyTestModal
         open={proxyTestOpen}
-        profiles={profiles}
         onClose={() => setProxyTestOpen(false)}
-        onRefresh={refreshAll}
         onNotify={notify}
       />
 
-      {/* Toast */}
       {toast && (
         <div
           role="status"

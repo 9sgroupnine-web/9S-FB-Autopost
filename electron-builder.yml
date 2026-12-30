@@ -1,15 +1,22 @@
 appId: com.ninesfbautopost.app
-productName: 9S FB Autopost
+productName: 9S FB Studio Poster
 directories:
   buildResources: build
   output: dist
 files:
+  - 'out/**/*'
+  - 'build/icon.png'
+  - 'resources/poster/**/*'
   - '!**/.vscode/*'
   - '!src/*'
   - '!tests/*'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
   - '!{.gitignore,README.md,vitest.config.ts}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+asarUnpack:
+  - 'resources/poster/**'
+  - 'node_modules/playwright-core/**'
+  - 'node_modules/csv-parse/**'
 win:
   executableName: 9S-FB-Autopost
   icon: build/icon.ico
@@ -19,8 +26,8 @@ win:
         - x64
 nsis:
   artifactName: 9S-FB-Autopost-${version}-Setup.${ext}
-  shortcutName: 9S FB Autopost
-  uninstallDisplayName: 9S FB Autopost
+  shortcutName: 9S FB Studio Poster
+  uninstallDisplayName: 9S FB Studio Poster
   createDesktopShortcut: always
   createStartMenuShortcut: true
   oneClick: false

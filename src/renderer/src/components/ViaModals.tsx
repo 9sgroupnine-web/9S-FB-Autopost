@@ -3,89 +3,87 @@ import {
   CheckCircle2,
   ExternalLink,
   Film,
-  FolderOpen,
   Globe,
   Image as ImageIcon,
-  MessageSquareWarning,
+  Play,
+  RotateCcw,
   Save,
+  Search,
   Trash2
 } from 'lucide-react'
-import type {
-  AppLog,
-  ChromeProfile,
-  FanpageRecord,
-  PageReelRecord,
-  QueueItem
-} from '../../../shared/types'
-import { formatDateTime, formatHoursAgo, formatNumber, NativeModal, Pill } from './ui/shared'
+import {
+  posterApi,
+  type BlockedPageEntry,
+  type FbLogEntry,
+  type PosterAccount,
+  type PosterPageRow,
+  type ScannedReel
+} from '../posterApi'
+import { formatNumber, NativeModal, Pill } from './ui/shared'
 
 /* ==================== 1. EDIT / ADD VIA MODAL (matches image_2.png) ==================== */
 export function EditViaModal({
   open,
-  profile,
+  account,
   onClose,
-  onSaved,
-  onDeleted,
+  onDone,
   onNotify
 }: {
   open: boolean
-  profile: ChromeProfile | null
+  account: PosterAccount | null
   onClose: () => void
-  onSaved: () => Promise<void>
-  onDeleted: () => Promise<void>
+  onDone: () => Promise<void>
   onNotify: (msg: string, type?: 'ok' | 'err') => void
 }): React.JSX.Element {
   const [name, setName] = useState('')
   const [sheetUrl, setSheetUrl] = useState('')
-  const [proxyRaw, setProxyRaw] = useState('')
+  const [proxy, setProxy] = useState('')
   const [clearProxy, setClearProxy] = useState(false)
   const [delaySeconds, setDelaySeconds] = useState(35)
-  const [minCooldownHours, setMinCooldownHours] = useState(3)
-  const [commentPrefix, setCommentPrefix] = useState('')
+  const [minHours, setMinHours] = useState(3)
+  const [commentPrefix, setCommentPrefix] = useState('PART 2 and FULL ENDING 👉👉 https://l.facebook.com/l.php?u=')
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     if (!open) return
-    if (profile) {
-      setName(profile.name)
-      setSheetUrl(profile.sheetUrl || '')
-      setProxyRaw('')
+    if (account) {
+      setName(account.name)
+      setSheetUrl(account.sheetUrl || '')
+      setProxy('')
       setClearProxy(false)
-      setDelaySeconds(profile.delaySeconds ?? 35)
-      setMinCooldownHours(profile.minCooldownHours ?? 3)
-      setCommentPrefix(profile.commentPrefix || '')
+      setDelaySeconds(account.delaySeconds ?? 35)
+      setMinHours(account.minHoursBetweenPosts ?? 3)
+      setCommentPrefix(account.commentPrefix ?? '')
     } else {
       setName('')
       setSheetUrl('')
-      setProxyRaw('')
+      setProxy('')
       setClearProxy(false)
-      setDelaySeconds(35)
-      setMinCooldownHours(3)
-      setCommentPrefix('')
+      setDelaySeconds(60)
+      setMinHours(6)
+      setCommentPrefix('NEXT PART :')
     }
-  }, [open, profile])
+  }, [open, account])
 
-  const handleSubmit = async (e: React.FormEvent): Promise<void> => {
+  const handleSave = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
-    if (!name.trim()) {
-      onNotify('Vui lòng nhập tên VIA.', 'err')
+    if (!/^[a-zA-Z0-9_-]{1,32}$/.test(name.trim())) {
+      onNotify('Tên VIA chỉ dùng chữ không dấu, số, _ hoặc - (tối đa 32 ký tự).', 'err')
       return
     }
     setSaving(true)
     try {
-      await window.api.saveProfile({
-        id: profile?.id,
+      await posterApi.saveAccount({
         name: name.trim(),
-        mode: profile?.mode || 'managed',
         sheetUrl: sheetUrl.trim(),
-        proxyRaw: proxyRaw.trim(),
+        proxy: clearProxy ? '' : proxy.trim() || undefined,
         clearProxy,
         delaySeconds: Number(delaySeconds) || 35,
-        minCooldownHours: Number(minCooldownHours) || 0,
-        commentPrefix: commentPrefix.trim()
+        minHoursBetweenPosts: Number(minHours) || 0,
+        commentPrefix
       })
-      onNotify(profile ? `Đã lưu VIA "${name.trim()}".` : `Đã thêm VIA "${name.trim()}".`)
-      await onSaved()
+      onNotify(account ? `Đã lưu VIA "${name.trim()}".` : `Đã thêm VIA "${name.trim()}".`)
+      await onDone()
       onClose()
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), 'err')
@@ -97,11 +95,11 @@ export function EditViaModal({
   return (
     <NativeModal
       open={open}
-      title={profile ? `Sửa VIA: ${profile.name}` : 'Thêm VIA Facebook mới'}
+      title={account ? `Sửa VIA: ${account.name}` : 'Thêm VIA Facebook mới'}
       onClose={onClose}
       maxWidthClass="max-w-md"
     >
-      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3 text-xs">
+      <form onSubmit={(e) => void handleSave(e)} className="space-y-3 text-xs">
         <div>
           <label className="mb-1 block text-[11px] font-semibold text-[#9A968E]">
             Tên VIA (không dấu, ví dụ: nick1)
@@ -109,9 +107,10 @@ export function EditViaModal({
           <input
             type="text"
             value={name}
+            disabled={Boolean(account)}
             onChange={(e) => setName(e.target.value)}
             placeholder="nick1"
-            className="input-obs w-full"
+            className="input-obs w-full disabled:opacity-60"
             required
           />
         </div>
@@ -135,16 +134,12 @@ export function EditViaModal({
           </label>
           <input
             type="text"
-            value={proxyRaw}
-            onChange={(e) => setProxyRaw(e.target.value)}
-            placeholder={
-              profile?.proxyRaw
-                ? `Hiện tại: ${profile.proxyRaw.replace(/:[^:@]+@/, ':***@')}`
-                : 'host:port:user:pass hoặc http://ip:port hoặc socks5://...'
-            }
+            value={proxy}
+            onChange={(e) => setProxy(e.target.value)}
+            placeholder={account?.proxyMasked || 'host:port:user:pass hoặc http://ip:port'}
             className="input-obs w-full font-mono"
           />
-          {profile?.proxyRaw && (
+          {account?.hasProxy && (
             <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-[#9A968E]">
               <input
                 type="checkbox"
@@ -177,8 +172,8 @@ export function EditViaModal({
               type="number"
               min={0}
               step={0.5}
-              value={minCooldownHours}
-              onChange={(e) => setMinCooldownHours(Number(e.target.value))}
+              value={minHours}
+              onChange={(e) => setMinHours(Number(e.target.value))}
               className="input-obs w-full"
             />
           </div>
@@ -186,7 +181,7 @@ export function EditViaModal({
 
         <div>
           <label className="mb-1 block text-[11px] font-semibold text-[#9A968E]">
-            Tiền tố bình luận Link Chap (riêng cho VIA này)
+            Tiền tố bình luận Link Chap
           </label>
           <input
             type="text"
@@ -198,23 +193,26 @@ export function EditViaModal({
         </div>
 
         <div className="flex items-center justify-between border-t border-[#33312D] pt-3">
-          {profile ? (
+          {account ? (
             <button
               type="button"
-              onClick={async () => {
-                await window.api.deleteProfile(profile.id)
-                onNotify(`Đã xóa VIA "${profile.name}".`)
-                await onDeleted()
-                onClose()
-              }}
               className="btn-obs-brick px-3 py-1.5"
+              onClick={async () => {
+                try {
+                  await posterApi.deleteAccount(account.name)
+                  onNotify(`Đã xóa VIA "${account.name}".`)
+                  await onDone()
+                  onClose()
+                } catch (err) {
+                  onNotify(err instanceof Error ? err.message : String(err), 'err')
+                }
+              }}
             >
               <Trash2 className="h-3.5 w-3.5" /> Xóa VIA
             </button>
           ) : (
             <span />
           )}
-
           <div className="flex gap-2">
             <button type="button" onClick={onClose} className="btn-obs px-3 py-1.5">
               Huỷ
@@ -231,42 +229,46 @@ export function EditViaModal({
 
 /* ==================== 2. COOKIE LOGIN MODAL ==================== */
 export function CookieModal({
-  profile,
+  account,
   onClose,
   onDone,
   onNotify
 }: {
-  profile: ChromeProfile | null
+  account: PosterAccount | null
   onClose: () => void
   onDone: () => Promise<void>
   onNotify: (msg: string, type?: 'ok' | 'err') => void
 }): React.JSX.Element {
   const [raw, setRaw] = useState('')
+  const [clearExisting, setClearExisting] = useState(true)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    if (profile) setRaw('')
-  }, [profile])
+    if (account) setRaw('')
+  }, [account])
 
   return (
-    <NativeModal
-      open={profile !== null}
-      title={`Login Cookie — ${profile?.name || ''}`}
-      onClose={onClose}
-    >
+    <NativeModal open={account !== null} title={`Login Cookie — ${account?.name || ''}`} onClose={onClose}>
       <div className="space-y-3 text-xs">
         <p className="text-[#9A968E]">
-          Dán cookie phiên Facebook của chính bạn (định dạng JSON xuất từ Cookie-Editor hoặc chuỗi{' '}
-          <code className="text-[#EFECE6]">c_user=...; xs=...;</code>). Nếu Facebook yêu cầu 2FA/checkpoint,
-          app sẽ dừng để bạn xác minh tay.
+          Hỗ trợ dán chuỗi cookie (<code className="text-[#EFECE6]">c_user=...; xs=...;</code>) hoặc JSON xuất từ
+          Cookie-Editor. Dùng thẳng engine <code>loginPosterWithCookie</code> của <code>fb-reel-poster</code>.
         </p>
         <textarea
           rows={6}
           value={raw}
           onChange={(e) => setRaw(e.target.value)}
-          placeholder='[{"name":"c_user","value":"...","domain":".facebook.com"}] hoặc c_user=...; xs=...;'
+          placeholder="c_user=...; xs=...; fr=...; datr=..."
           className="input-obs w-full font-mono text-[11px]"
         />
+        <label className="inline-flex items-center gap-2 text-[11px] text-[#9A968E]">
+          <input
+            type="checkbox"
+            checked={clearExisting}
+            onChange={(e) => setClearExisting(e.target.checked)}
+          />
+          Xóa cookie cũ trước khi nạp mới
+        </label>
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="btn-obs px-3 py-1.5">
             Đóng
@@ -274,12 +276,13 @@ export function CookieModal({
           <button
             type="button"
             disabled={busy || !raw.trim()}
+            className="btn-obs-amber px-4 py-1.5 font-semibold"
             onClick={async () => {
-              if (!profile) return
+              if (!account) return
               setBusy(true)
               try {
-                const res = await window.api.importCookies({ profileId: profile.id, rawCookies: raw })
-                onNotify(res.message, res.ok && res.loggedIn ? 'ok' : 'err')
+                const res = await posterApi.loginWithCookie(account.name, raw, clearExisting, true)
+                onNotify(res.message, res.status === 'ok' ? 'ok' : 'err')
                 await onDone()
                 if (res.ok) onClose()
               } catch (err) {
@@ -288,9 +291,8 @@ export function CookieModal({
                 setBusy(false)
               }
             }}
-            className="btn-obs-amber px-4 py-1.5 font-semibold"
           >
-            {busy ? 'Đang nạp...' : 'Nạp Cookie & Mở Chrome'}
+            {busy ? 'Đang nạp...' : 'Nạp Cookie & Kiểm tra'}
           </button>
         </div>
       </div>
@@ -298,100 +300,18 @@ export function CookieModal({
   )
 }
 
-/* ==================== 3. EXTENSION MODAL ==================== */
-export function ExtensionModal({
-  profile,
-  onClose,
-  onDone,
-  onNotify
-}: {
-  profile: ChromeProfile | null
-  onClose: () => void
-  onDone: () => Promise<void>
-  onNotify: (msg: string, type?: 'ok' | 'err') => void
-}): React.JSX.Element {
-  const [dir, setDir] = useState('')
-  useEffect(() => {
-    if (profile) setDir(profile.extensionDir || '')
-  }, [profile])
-
-  return (
-    <NativeModal
-      open={profile !== null}
-      title={`Chrome Extension — ${profile?.name || ''}`}
-      onClose={onClose}
-    >
-      <div className="space-y-3 text-xs">
-        <p className="text-[#9A968E]">
-          Chọn thư mục Extension đã giải nén (chứa <code>manifest.json</code>) để tự động nạp khi mở Chrome cho VIA này.
-        </p>
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={dir}
-            onChange={(e) => setDir(e.target.value)}
-            placeholder="Đường dẫn thư mục Extension..."
-            className="input-obs flex-1 font-mono"
-          />
-          <button
-            type="button"
-            className="btn-obs"
-            onClick={async () => {
-              const p = await window.api.pickFolder()
-              if (p) setDir(p)
-            }}
-          >
-            <FolderOpen className="h-3.5 w-3.5" /> Chọn
-          </button>
-        </div>
-        <div className="flex justify-between pt-2">
-          <button
-            type="button"
-            className="btn-obs-brick"
-            onClick={async () => {
-              if (!profile) return
-              await window.api.setExtension({ profileId: profile.id, extensionDir: '' })
-              onNotify('Đã gỡ Extension.')
-              await onDone()
-              onClose()
-            }}
-          >
-            Gỡ Extension
-          </button>
-          <div className="flex gap-2">
-            <button type="button" onClick={onClose} className="btn-obs">
-              Đóng
-            </button>
-            <button
-              type="button"
-              className="btn-obs-primary"
-              onClick={async () => {
-                if (!profile) return
-                await window.api.setExtension({ profileId: profile.id, extensionDir: dir })
-                onNotify('Đã lưu đường dẫn Extension (áp dụng ở lần mở Chrome tiếp theo).')
-                await onDone()
-                onClose()
-              }}
-            >
-              Lưu
-            </button>
-          </div>
-        </div>
-      </div>
-    </NativeModal>
-  )
-}
-
-/* ==================== 4. PASTE PAGE LIST MODAL ==================== */
+/* ==================== 3. PASTE PAGE LIST MODAL ==================== */
 export function PastePagesModal({
   open,
-  profile,
+  account,
+  existingPages,
   onClose,
   onDone,
   onNotify
 }: {
   open: boolean
-  profile: ChromeProfile | null
+  account: PosterAccount | null
+  existingPages: PosterPageRow[]
   onClose: () => void
   onDone: () => Promise<void>
   onNotify: (msg: string, type?: 'ok' | 'err') => void
@@ -399,21 +319,17 @@ export function PastePagesModal({
   const [text, setText] = useState('')
 
   return (
-    <NativeModal
-      open={open}
-      title={`Dán list Page cho ${profile?.name || 'mặc định'}`}
-      onClose={onClose}
-    >
+    <NativeModal open={open} title={`Dán list Page — ${account?.name || ''}`} onClose={onClose}>
       <div className="space-y-3 text-xs">
         <p className="text-[#9A968E]">
-          Mỗi dòng 1 URL Page, ID số, hoặc <code>Tên Page | URL</code>. Các Page đã nằm trong{' '}
-          <strong className="text-[#E06262]">Danh sách Chặn</strong> sẽ tự động bị bỏ qua.
+          Mỗi dòng 1 link Facebook Page, ID số hoặc <code>Tên | Link</code>. Các Page trùng hoặc đang nằm trong
+          Danh sách Chặn sẽ tự được lọc bỏ.
         </p>
         <textarea
           rows={8}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder={'https://www.facebook.com/profile.php?id=61597590792561\nMy Story Page | https://www.facebook.com/mystorypage\n61597989865226'}
+          placeholder={'https://www.facebook.com/profile.php?id=61597590792561\n61597989865226'}
           className="input-obs w-full font-mono text-[11px]"
         />
         <div className="flex justify-end gap-2">
@@ -422,22 +338,36 @@ export function PastePagesModal({
           </button>
           <button
             type="button"
-            disabled={!text.trim()}
+            disabled={!text.trim() || !account}
             className="btn-obs-primary"
             onClick={async () => {
-              const res = await window.api.pastePageList({
-                rawText: text,
-                profileId: profile?.id ?? null
-              })
-              onNotify(
-                `Đã nạp ${res.added} Page mới | ${res.updated} cập nhật | Bỏ qua ${res.skippedBlocked} Page đã chặn.`
-              )
+              if (!account) return
+              const parsed: Array<{ id?: string; pageUrl: string; label?: string }> = []
+              for (const line of text.split(/\r?\n/)) {
+                const t = line.trim()
+                if (!t) continue
+                if (t.includes('|')) {
+                  const [a, b] = t.split('|').map((s) => s.trim())
+                  if (/^https?:\/\//i.test(a)) parsed.push({ pageUrl: a, label: b })
+                  else if (/^https?:\/\//i.test(b)) parsed.push({ pageUrl: b, label: a })
+                } else if (/^\d{8,}$/.test(t)) {
+                  parsed.push({ pageUrl: `https://www.facebook.com/profile.php?id=${t}`, id: t })
+                } else if (/^https?:\/\//i.test(t) || /facebook\.com/i.test(t)) {
+                  parsed.push({ pageUrl: /^https?:\/\//i.test(t) ? t : `https://${t}` })
+                }
+              }
+              const merged = [
+                ...existingPages.map((p) => ({ id: p.id, pageUrl: p.pageUrl, label: p.label })),
+                ...parsed
+              ]
+              await posterApi.saveAccountPages(account.name, merged)
+              onNotify(`Đã dán thêm ${parsed.length} dòng Page cho "${account.name}".`)
               setText('')
               await onDone()
               onClose()
             }}
           >
-            Nạp danh sách
+            Lưu danh sách
           </button>
         </div>
       </div>
@@ -445,135 +375,45 @@ export function PastePagesModal({
   )
 }
 
-/* ==================== 5. QUICK CREATE PAGE MODAL (Name + Category) ==================== */
-export function CreatePageModal({
-  open,
-  profile,
-  onClose,
-  onDone,
-  onNotify
-}: {
-  open: boolean
-  profile: ChromeProfile | null
-  onClose: () => void
-  onDone: () => Promise<void>
-  onNotify: (msg: string, type?: 'ok' | 'err') => void
-}): React.JSX.Element {
-  const [name, setName] = useState('')
-  const [category, setCategory] = useState('Digital creator')
-  const [busy, setBusy] = useState(false)
-
-  return (
-    <NativeModal open={open} title={`Tạo Page nhanh — ${profile?.name || ''}`} onClose={onClose} maxWidthClass="max-w-md">
-      <form
-        className="space-y-3 text-xs"
-        onSubmit={async (e) => {
-          e.preventDefault()
-          if (!profile) {
-            onNotify('Hãy chọn một VIA trước khi tạo Page.', 'err')
-            return
-          }
-          setBusy(true)
-          try {
-            const res = await window.api.createQuickPage({
-              profileId: profile.id,
-              name: name.trim(),
-              category: category.trim()
-            })
-            if (res.ok) {
-              onNotify(`Đã tạo Page "${name.trim()}" và thêm vào danh sách.`)
-              setName('')
-              await onDone()
-              onClose()
-            } else {
-              onNotify(res.error || 'Tạo Page chưa thành công.', 'err')
-            }
-          } finally {
-            setBusy(false)
-          }
-        }}
-      >
-        <p className="text-[#9A968E]">
-          Điền tối giản Tên Page + Hạng mục. Nếu gặp xác minh/giới hạn của Facebook, app sẽ dừng và chụp ảnh màn hình.
-        </p>
-        <div>
-          <label className="mb-1 block text-[11px] font-semibold text-[#9A968E]">Tên Page *</label>
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="VD: Góc Truyện Đêm"
-            className="input-obs w-full"
-            required
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-[11px] font-semibold text-[#9A968E]">Hạng mục *</label>
-          <input
-            type="text"
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            className="input-obs w-full"
-            required
-          />
-        </div>
-        <div className="flex justify-end gap-2 pt-2">
-          <button type="button" onClick={onClose} className="btn-obs">
-            Huỷ
-          </button>
-          <button type="submit" disabled={busy} className="btn-obs-primary px-4">
-            {busy ? 'Đang tạo...' : 'Tạo Page'}
-          </button>
-        </div>
-      </form>
-    </NativeModal>
-  )
-}
-
-/* ==================== 6. BLOCKLIST MODAL ==================== */
+/* ==================== 4. BLOCKLIST MODAL ==================== */
 export function BlocklistModal({
   open,
-  blockedPages,
+  blocked,
   onClose,
   onRefresh,
   onNotify
 }: {
   open: boolean
-  blockedPages: FanpageRecord[]
+  blocked: BlockedPageEntry[]
   onClose: () => void
   onRefresh: () => Promise<void>
   onNotify: (msg: string, type?: 'ok' | 'err') => void
 }): React.JSX.Element {
   const [urlInput, setUrlInput] = useState('')
-  const [reason, setReason] = useState('')
+  const [reason, setReason] = useState('Đã chặn')
 
   return (
     <NativeModal
       open={open}
-      title={`Danh sách Page bị chặn (${blockedPages.length})`}
+      title={`Danh sách Page bị chặn (${blocked.length})`}
       onClose={onClose}
       maxWidthClass="max-w-2xl"
     >
       <div className="space-y-3 text-xs">
-        <p className="text-[#9A968E]">
-          Page bị chặn (khớp theo cả <strong>Page ID</strong> & <strong>URL chuẩn hóa</strong>) sẽ tự bỏ qua khi quét
-          từ VIA/Sheet và bị khóa không cho đăng bài đang chờ.
-        </p>
-
         <div className="flex flex-wrap gap-2">
           <input
             type="text"
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
-            placeholder="Dán URL Page hoặc ID cần chặn..."
-            className="input-obs flex-1 min-w-[200px]"
+            placeholder="Dán link Page hoặc ID cần chặn..."
+            className="input-obs min-w-[200px] flex-1"
           />
           <input
             type="text"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="Lý do (tuỳ chọn)"
-            className="input-obs w-40"
+            placeholder="Lý do"
+            className="input-obs w-36"
           />
           <button
             type="button"
@@ -583,50 +423,51 @@ export function BlocklistModal({
               const raw = /^\d{8,}$/.test(urlInput.trim())
                 ? `https://www.facebook.com/profile.php?id=${urlInput.trim()}`
                 : urlInput.trim()
-              const up = await window.api.addManualFanpage({ url: raw })
-              if (up.record) {
-                await window.api.setFanpageBlocked({
-                  id: up.record.id,
-                  blocked: true,
-                  reason: reason.trim()
-                })
-                onNotify(`Đã chặn "${up.record.name}".`)
-                setUrlInput('')
-                setReason('')
-                await onRefresh()
-              }
+              await posterApi.addBlockedPages([{ pageUrl: raw }], reason.trim() || 'Đã chặn')
+              onNotify('Đã thêm Page vào Danh sách Chặn.')
+              setUrlInput('')
+              await onRefresh()
             }}
           >
             Thêm chặn
           </button>
+          {blocked.length > 0 && (
+            <button
+              type="button"
+              className="btn-obs"
+              onClick={async () => {
+                await posterApi.clearBlockedPages()
+                onNotify('Đã xóa toàn bộ Danh sách Chặn.')
+                await onRefresh()
+              }}
+            >
+              Bỏ chặn tất cả
+            </button>
+          )}
         </div>
 
-        <div className="max-h-72 space-y-1.5 overflow-y-auto pt-1">
-          {blockedPages.length === 0 ? (
+        <div className="max-h-72 space-y-1.5 overflow-y-auto">
+          {blocked.length === 0 ? (
             <div className="rounded-lg border border-dashed border-[#33312D] py-8 text-center text-[#9A968E]">
               Chưa có Page nào bị chặn.
             </div>
           ) : (
-            blockedPages.map((fp) => (
+            blocked.map((b, i) => (
               <div
-                key={fp.id}
-                className="flex items-center justify-between gap-3 rounded-lg border border-[#4D2A2A] bg-[#241919] px-3 py-2"
+                key={`${b.pageUrl}-${i}`}
+                className="flex items-center justify-between gap-2 rounded-lg border border-[#4D2A2A] bg-[#241919] px-3 py-2"
               >
                 <div className="min-w-0">
-                  <div className="truncate font-semibold text-[#EFECE6]">{fp.name}</div>
-                  <div className="truncate font-mono text-[10.5px] text-[#9A968E]">
-                    {fp.url} {fp.pageId ? `• ID: ${fp.pageId}` : ''}
-                  </div>
-                  {fp.blockReason && (
-                    <div className="text-[10.5px] text-[#E06262]">Lý do: {fp.blockReason}</div>
-                  )}
+                  <div className="truncate font-semibold text-[#EFECE6]">{b.name || b.pageUrl}</div>
+                  <div className="truncate font-mono text-[10.5px] text-[#9A968E]">{b.pageUrl}</div>
+                  {b.reason && <div className="text-[10.5px] text-[#E06262]">{b.reason}</div>}
                 </div>
                 <button
                   type="button"
                   className="btn-obs-sage shrink-0"
                   onClick={async () => {
-                    await window.api.setFanpageBlocked({ id: fp.id, blocked: false })
-                    onNotify(`Đã bỏ chặn "${fp.name}".`)
+                    await posterApi.removeBlockedPage(b.pageUrl)
+                    onNotify('Đã bỏ chặn Page.')
                     await onRefresh()
                   }}
                 >
@@ -641,211 +482,101 @@ export function BlocklistModal({
   )
 }
 
-/* ==================== 7. REELS VIEWER MODAL ==================== */
+/* ==================== 5. REELS VIEWER & LIVE SCANNER MODAL ==================== */
 export function ReelsViewerModal({
-  fanpage,
-  reels,
-  onClose
-}: {
-  fanpage: FanpageRecord | null
-  reels: PageReelRecord[]
-  onClose: () => void
-}): React.JSX.Element {
-  return (
-    <NativeModal
-      open={fanpage !== null}
-      title={`Reels đã đăng — ${fanpage?.name || ''} (${reels.length})`}
-      onClose={onClose}
-      maxWidthClass="max-w-3xl"
-    >
-      {reels.length === 0 ? (
-        <div className="py-10 text-center text-xs text-[#9A968E]">
-          Chưa có Reels nào được quét. Bấm <strong>Check</strong> trên thẻ VIA hoặc trên Page để cập nhật.
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {reels.map((r) => (
-            <div
-              key={r.id}
-              className="flex gap-3 rounded-lg border border-[#33312D] bg-[#161614] p-2.5 text-xs"
-            >
-              {r.thumbnailUrl ? (
-                <img src={r.thumbnailUrl} alt="" className="h-24 w-16 shrink-0 rounded object-cover" />
-              ) : (
-                <div className="flex h-24 w-16 shrink-0 items-center justify-center rounded bg-[#262522] text-[#757169]">
-                  <Film className="h-5 w-5" />
-                </div>
-              )}
-              <div className="flex min-w-0 flex-1 flex-col justify-between">
-                <div>
-                  <div className="line-clamp-2 font-medium text-[#EFECE6]">
-                    {r.title || `Reel #${r.reelId}`}
-                  </div>
-                  <div className="mt-1 flex items-center gap-2 text-[11px] text-[#9A968E]">
-                    <span className="font-semibold text-[#80A9DE]">{formatNumber(r.views)} views</span>
-                    <span>• {formatHoursAgo(r.publishedAt || r.capturedAt)}</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void window.api.openUrl(r.url)}
-                  className="mt-2 inline-flex items-center gap-1 self-start text-[11px] text-[#F0936E] hover:underline"
-                >
-                  <ExternalLink className="h-3 w-3" /> Mở Reel
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </NativeModal>
-  )
-}
-
-/* ==================== 8. VIA REPORT & LOGS MODAL (includes pending comment retry & screenshots) ==================== */
-export function ViaReportModal({
-  profile,
-  logs,
-  queueItems,
+  page,
+  accountName,
   onClose,
-  onRefresh,
   onNotify
 }: {
-  profile: ChromeProfile | null
-  logs: AppLog[]
-  queueItems: QueueItem[]
+  page: PosterPageRow | null
+  accountName: string
   onClose: () => void
-  onRefresh: () => Promise<void>
   onNotify: (msg: string, type?: 'ok' | 'err') => void
 }): React.JSX.Element {
-  const [shotUrl, setShotUrl] = useState<string | null>(null)
-  const pendingComments = queueItems.filter(
-    (q) =>
-      q.profileId === profile?.id &&
-      (q.commentStatus === 'comment_pending_verify' || q.commentStatus === 'comment_scheduled')
-  )
-  const viaLogs = logs.filter((l) => !profile || l.profileId === profile.id || l.profileId === null)
+  const [reels, setReels] = useState<ScannedReel[]>([])
+  const [scanning, setScanning] = useState(false)
+
+  useEffect(() => {
+    setReels([])
+  }, [page])
+
+  const runScan = async (): Promise<void> => {
+    if (!page) return
+    setScanning(true)
+    try {
+      const res = await posterApi.scanPageReels(page.pageUrl, accountName, 12)
+      const list = res.reels || res.items || []
+      setReels(list)
+      onNotify(`Đã quét ${list.length} Reels từ "${page.pageName || page.label || page.pageUrl}".`)
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), 'err')
+    } finally {
+      setScanning(false)
+    }
+  }
 
   return (
     <NativeModal
-      open={profile !== null}
-      title={`Báo cáo & Nhật ký — ${profile?.name || ''}`}
+      open={page !== null}
+      title={`Reels đã đăng — ${page?.pageName || page?.label || page?.pageUrl || ''}`}
       onClose={onClose}
       maxWidthClass="max-w-3xl"
     >
-      <div className="space-y-4 text-xs">
-        <div className="grid grid-cols-4 gap-2">
-          <div className="rounded-lg border border-[#33312D] bg-[#161614] p-2.5 text-center">
-            <div className="text-[10.5px] text-[#9A968E]">Đã chạy</div>
-            <div className="text-base font-bold text-[#EFECE6]">{profile?.lastRunTotal || 0}</div>
-          </div>
-          <div className="rounded-lg border border-[#265043] bg-[#173028] p-2.5 text-center">
-            <div className="text-[10.5px] text-[#4DB896]">Thành công</div>
-            <div className="text-base font-bold text-[#4DB896]">{profile?.lastRunOk || 0}</div>
-          </div>
-          <div className="rounded-lg border border-[#543D1E] bg-[#332615] p-2.5 text-center">
-            <div className="text-[10.5px] text-[#E5A94C]">Cảnh báo</div>
-            <div className="text-base font-bold text-[#E5A94C]">{profile?.lastRunWarn || 0}</div>
-          </div>
-          <div className="rounded-lg border border-[#5A2B2B] bg-[#361C1C] p-2.5 text-center">
-            <div className="text-[10.5px] text-[#E06262]">Lỗi</div>
-            <div className="text-base font-bold text-[#E06262]">{profile?.lastRunFail || 0}</div>
-          </div>
-        </div>
-
-        {pendingComments.length > 0 && (
-          <div className="space-y-1.5 rounded-lg border border-[#543D1E] bg-[#241D13] p-3">
-            <div className="flex items-center gap-1.5 font-semibold text-[#E5A94C]">
-              <MessageSquareWarning className="h-4 w-4" />
-              Bài chờ xác minh bình luận ({pendingComments.length})
-            </div>
-            {pendingComments.map((q) => (
-              <div
-                key={q.id}
-                className="flex items-center justify-between gap-2 rounded border border-[#3E301B] bg-[#161614] px-2.5 py-1.5"
-              >
-                <div className="min-w-0">
-                  <div className="truncate text-[#EFECE6]">#{q.id} • {q.targetUrl}</div>
-                  <div className="truncate text-[10.5px] text-[#9A968E]">{q.commentEffective}</div>
-                </div>
-                <button
-                  type="button"
-                  className="btn-obs-amber shrink-0"
-                  onClick={async () => {
-                    const r = await window.api.verifyCommentNow(q.id)
-                    onNotify(r.message, r.ok ? 'ok' : 'err')
-                    await onRefresh()
-                  }}
-                >
-                  Xác minh & Comment
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        <div>
-          <div className="mb-1.5 flex items-center justify-between">
-            <span className="font-semibold text-[#9A968E]">Nhật ký gần đây</span>
+      <div className="space-y-3 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <div className="truncate font-mono text-[11px] text-[#9A968E]">{page?.pageUrl}</div>
+          <div className="flex gap-2">
+            <button type="button" disabled={scanning} className="btn-obs-steel" onClick={() => void runScan()}>
+              <Search className="h-3.5 w-3.5" /> {scanning ? 'Đang quét...' : 'Quét Reels ngay'}
+            </button>
             <button
               type="button"
-              className="btn-obs-brick"
-              onClick={async () => {
-                await window.api.clearLogs(profile?.id ?? null)
-                await onRefresh()
-              }}
+              className="btn-obs"
+              onClick={() => page && void window.desktop?.openUrl(page.pageUrl)}
             >
-              Xóa log
+              <ExternalLink className="h-3.5 w-3.5" /> Mở Page
             </button>
-          </div>
-          <div className="max-h-72 space-y-1.5 overflow-y-auto rounded-lg border border-[#33312D] bg-[#161614] p-2 font-mono text-[11px]">
-            {viaLogs.length === 0 ? (
-              <div className="py-6 text-center text-[#757169]">Chưa có log nào.</div>
-            ) : (
-              viaLogs.map((l) => (
-                <div key={l.id} className="flex flex-wrap items-start gap-2 border-b border-[#242320] pb-1.5">
-                  <span className="text-[10px] text-[#757169]">{formatDateTime(l.createdAt)}</span>
-                  <Pill
-                    tone={
-                      l.level === 'error'
-                        ? 'brick'
-                        : l.level === 'warn'
-                          ? 'amber'
-                          : l.level === 'success'
-                            ? 'sage'
-                            : 'steel'
-                    }
-                  >
-                    {l.scope}
-                  </Pill>
-                  <span className="flex-1 text-[#EFECE6]">{l.message}</span>
-                  {l.screenshotPath && (
-                    <button
-                      type="button"
-                      className="btn-obs px-1.5 py-0.5 text-[10px]"
-                      onClick={async () => {
-                        const d = await window.api.readScreenshotDataUrl(l.screenshotPath)
-                        if (d) setShotUrl(d)
-                      }}
-                    >
-                      <ImageIcon className="h-3 w-3" /> Ảnh
-                    </button>
-                  )}
-                </div>
-              ))
-            )}
           </div>
         </div>
 
-        {shotUrl && (
-          <div className="rounded-lg border border-[#423F39] bg-[#131312] p-2">
-            <div className="mb-1 flex justify-between text-[11px] text-[#9A968E]">
-              <span>Ảnh chụp màn hình gỡ lỗi</span>
-              <button type="button" onClick={() => setShotUrl(null)} className="hover:text-white">
-                Ẩn ảnh
-              </button>
-            </div>
-            <img src={shotUrl} alt="Screenshot" className="w-full rounded" />
+        {reels.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-[#33312D] py-10 text-center text-[#9A968E]">
+            Bấm <strong>Quét Reels ngay</strong> để đọc trực tiếp các video Reels đã đăng trên Page này.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {reels.map((r) => (
+              <div
+                key={r.reelId}
+                className="flex gap-3 rounded-lg border border-[#33312D] bg-[#161614] p-2.5"
+              >
+                {r.thumb ? (
+                  <img src={r.thumb} alt="" className="h-24 w-16 shrink-0 rounded object-cover" />
+                ) : (
+                  <div className="flex h-24 w-16 shrink-0 items-center justify-center rounded bg-[#262522] text-[#757169]">
+                    <Film className="h-5 w-5" />
+                  </div>
+                )}
+                <div className="flex min-w-0 flex-1 flex-col justify-between">
+                  <div>
+                    <div className="line-clamp-2 font-medium text-[#EFECE6]">
+                      {r.caption || `Reel #${r.reelId}`}
+                    </div>
+                    <div className="mt-1 font-semibold text-[#80A9DE]">
+                      {r.viewsLabel || formatNumber(r.viewsNum ?? null)} views
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void window.desktop?.openUrl(r.reelUrl)}
+                    className="mt-2 inline-flex items-center gap-1 self-start text-[11px] text-[#F0936E] hover:underline"
+                  >
+                    <ExternalLink className="h-3 w-3" /> Mở Reel
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -853,94 +584,260 @@ export function ViaReportModal({
   )
 }
 
-/* ==================== 9. GLOBAL PROXY TEST MODAL ==================== */
-export function ProxyTestModal({
-  open,
-  profiles,
+/* ==================== 6. VIA REPORT / LOGS / QUICK ACTIONS MODAL ==================== */
+export function ViaReportModal({
+  account,
+  liveLogs,
   onClose,
   onRefresh,
   onNotify
 }: {
-  open: boolean
-  profiles: ChromeProfile[]
+  account: PosterAccount | null
+  liveLogs: FbLogEntry[]
   onClose: () => void
   onRefresh: () => Promise<void>
   onNotify: (msg: string, type?: 'ok' | 'err') => void
 }): React.JSX.Element {
-  const [proxyRaw, setProxyRaw] = useState('')
-  const [testing, setTesting] = useState<string | null>(null)
+  const [diskLines, setDiskLines] = useState<string[]>([])
+  const [screenshots, setScreenshots] = useState<string[]>([])
+  const [activeShot, setActiveShot] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!account) return
+    setActiveShot(null)
+    void posterApi
+      .getAccountLogs(account.name)
+      .then((r) => {
+        setDiskLines(r.lines || [])
+        setScreenshots(r.screenshots || [])
+      })
+      .catch(() => {})
+  }, [account])
+
+  const filteredLive = liveLogs.filter((l) => !account || l.name === account.name || l.name === 'SYSTEM')
+  const prog = account?.sheetProgress
 
   return (
-    <NativeModal open={open} title="Kiểm tra Proxy (HTTP / HTTPS / SOCKS5)" onClose={onClose}>
+    <NativeModal
+      open={account !== null}
+      title={`Báo cáo & Nhật ký — ${account?.name || ''}`}
+      onClose={onClose}
+      maxWidthClass="max-w-3xl"
+    >
       <div className="space-y-3 text-xs">
+        <div className="grid grid-cols-4 gap-2">
+          <div className="rounded-lg border border-[#33312D] bg-[#161614] p-2 text-center">
+            <div className="text-[10.5px] text-[#9A968E]">Tổng</div>
+            <div className="text-base font-bold text-[#EFECE6]">{prog?.total ?? 0}</div>
+          </div>
+          <div className="rounded-lg border border-[#265043] bg-[#173028] p-2 text-center">
+            <div className="text-[10.5px] text-[#4DB896]">Đã đăng</div>
+            <div className="text-base font-bold text-[#4DB896]">{prog?.done ?? 0}</div>
+          </div>
+          <div className="rounded-lg border border-[#543D1E] bg-[#332615] p-2 text-center">
+            <div className="text-[10.5px] text-[#E5A94C]">Bỏ qua</div>
+            <div className="text-base font-bold text-[#E5A94C]">{prog?.skipped ?? 0}</div>
+          </div>
+          <div className="rounded-lg border border-[#5A2B2B] bg-[#361C1C] p-2 text-center">
+            <div className="text-[10.5px] text-[#E06262]">Lỗi</div>
+            <div className="text-base font-bold text-[#E06262]">{prog?.error ?? 0}</div>
+          </div>
+        </div>
+
+        {/* Extra actions directly from nghieptaro server.mjs */}
+        {account && (
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              className="btn-obs-steel"
+              onClick={async () => {
+                try {
+                  await posterApi.runAccountAction(account.name, 'test-sheet')
+                  onNotify('Đã bắt đầu Test Sheet 1 bài.')
+                  await onRefresh()
+                } catch (e) {
+                  onNotify(e instanceof Error ? e.message : String(e), 'err')
+                }
+              }}
+            >
+              <Play className="h-3 w-3" /> Test 1 bài
+            </button>
+            <button
+              type="button"
+              className="btn-obs"
+              onClick={async () => {
+                try {
+                  await posterApi.runAccountAction(account.name, 'dry-run')
+                  onNotify('Đang kiểm tra dữ liệu Sheet (dry-run)...')
+                } catch (e) {
+                  onNotify(e instanceof Error ? e.message : String(e), 'err')
+                }
+              }}
+            >
+              Dry-run Sheet
+            </button>
+            <button
+              type="button"
+              className="btn-obs-amber"
+              onClick={async () => {
+                try {
+                  await posterApi.runAccountAction(account.name, 'retry-skipped')
+                  onNotify('Đang chạy lại các dòng bỏ qua...')
+                } catch (e) {
+                  onNotify(e instanceof Error ? e.message : String(e), 'err')
+                }
+              }}
+            >
+              <RotateCcw className="h-3 w-3" /> Thử lại bỏ qua
+            </button>
+            <button
+              type="button"
+              className="btn-obs"
+              onClick={async () => {
+                try {
+                  await posterApi.runAccountAction(account.name, 'resume-batch')
+                  onNotify('Đang chạy tiếp batch gần nhất...')
+                } catch (e) {
+                  onNotify(e instanceof Error ? e.message : String(e), 'err')
+                }
+              }}
+            >
+              Tiếp batch
+            </button>
+            <button
+              type="button"
+              className="btn-obs-brick ml-auto"
+              onClick={async () => {
+                try {
+                  await posterApi.runAccountAction(account.name, 'reset-state')
+                  onNotify(`Đã reset trạng thái Sheet của "${account.name}".`)
+                  await onRefresh()
+                } catch (e) {
+                  onNotify(e instanceof Error ? e.message : String(e), 'err')
+                }
+              }}
+            >
+              Reset state
+            </button>
+          </div>
+        )}
+
+        <div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-[#33312D] bg-[#161614] p-2.5 font-mono text-[11px]">
+          {filteredLive.length === 0 && diskLines.length === 0 ? (
+            <div className="py-6 text-center text-[#757169]">Chưa có nhật ký nào.</div>
+          ) : (
+            <>
+              {filteredLive.slice(-80).map((l, idx) => (
+                <div key={`live-${idx}`} className="flex gap-2 border-b border-[#242320] pb-1">
+                  <span className="shrink-0 text-[#757169]">{l.ts}</span>
+                  <span
+                    className={
+                      l.level === 'error'
+                        ? 'text-[#E06262]'
+                        : l.level === 'warn'
+                          ? 'text-[#E5A94C]'
+                          : l.level === 'success'
+                            ? 'text-[#4DB896]'
+                            : 'text-[#EFECE6]'
+                    }
+                  >
+                    {l.text}
+                  </span>
+                </div>
+              ))}
+              {filteredLive.length === 0 &&
+                diskLines.slice(-80).map((line, idx) => (
+                  <div key={`disk-${idx}`} className="border-b border-[#242320] pb-1 text-[#CFC9BE]">
+                    {line}
+                  </div>
+                ))}
+            </>
+          )}
+        </div>
+
+        {screenshots.length > 0 && account && (
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-semibold text-[#9A968E]">
+              Ảnh chụp gỡ lỗi ({screenshots.length})
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {screenshots.slice(0, 12).map((file) => (
+                <button
+                  key={file}
+                  type="button"
+                  className="btn-obs text-[10.5px]"
+                  onClick={() => setActiveShot(posterApi.getScreenshotUrl(account.name, file))}
+                >
+                  <ImageIcon className="h-3 w-3" /> {file}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {activeShot && (
+          <img src={activeShot} alt="Screenshot" className="w-full rounded-lg border border-[#33312D]" />
+        )}
+      </div>
+    </NativeModal>
+  )
+}
+
+/* ==================== 7. PROXY TEST MODAL ==================== */
+export function ProxyTestModal({
+  open,
+  onClose,
+  onNotify
+}: {
+  open: boolean
+  onClose: () => void
+  onNotify: (msg: string, type?: 'ok' | 'err') => void
+}): React.JSX.Element {
+  const [proxy, setProxy] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
+
+  return (
+    <NativeModal open={open} title="Test Proxy (Chromium thật)" onClose={onClose} maxWidthClass="max-w-md">
+      <div className="space-y-3 text-xs">
+        <p className="text-[#9A968E]">
+          Kiểm tra proxy theo định dạng <code>host:port:user:pass</code> hoặc <code>http://ip:port</code>.
+        </p>
         <div className="flex gap-2">
           <input
             type="text"
-            value={proxyRaw}
-            onChange={(e) => setProxyRaw(e.target.value)}
-            placeholder="host:port:user:pass hoặc http://user:pass@ip:port hoặc socks5://..."
+            value={proxy}
+            onChange={(e) => setProxy(e.target.value)}
+            placeholder="host:port:user:pass"
             className="input-obs flex-1 font-mono"
           />
           <button
             type="button"
-            disabled={testing !== null}
+            disabled={busy || !proxy.trim()}
             className="btn-obs-primary"
             onClick={async () => {
-              setTesting('manual')
+              setBusy(true)
+              setResult(null)
               try {
-                const res = await window.api.testProxy({ proxyRaw })
-                onNotify(
-                  res.ok ? `OK! IP: ${res.ip} (${res.latencyMs}ms)` : `Lỗi: ${res.error}`,
-                  res.ok ? 'ok' : 'err'
-                )
+                const r = await posterApi.testProxy(proxy.trim())
+                const msg = `Proxy OK — IP: ${r.ip} (${r.ms}ms)`
+                setResult({ ok: true, text: msg })
+                onNotify(msg)
+              } catch (e) {
+                const msg = e instanceof Error ? e.message : String(e)
+                setResult({ ok: false, text: msg })
+                onNotify(msg, 'err')
               } finally {
-                setTesting(null)
+                setBusy(false)
               }
             }}
           >
-            <Globe className="h-3.5 w-3.5" /> Test
+            <Globe className="h-3.5 w-3.5" /> {busy ? '...' : 'Test'}
           </button>
         </div>
-
-        <div className="space-y-1.5 pt-2">
-          <div className="text-[11px] font-semibold text-[#9A968E]">Proxy đang gán trên các VIA</div>
-          {profiles.map((p) => (
-            <div
-              key={p.id}
-              className="flex items-center justify-between gap-2 rounded-lg border border-[#33312D] bg-[#161614] px-3 py-2"
-            >
-              <div className="min-w-0">
-                <div className="font-semibold text-[#EFECE6]">{p.name}</div>
-                <div className="truncate font-mono text-[10.5px] text-[#9A968E]">
-                  {p.proxyRaw ? p.proxyRaw.replace(/:[^:@]+@/, ':***@') : 'Kết nối trực tiếp'}
-                  {p.lastProxyIp ? ` → ${p.lastProxyIp} (${p.lastProxyLatencyMs ?? '?'}ms)` : ''}
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={testing !== null}
-                className="btn-obs-steel shrink-0"
-                onClick={async () => {
-                  setTesting(String(p.id))
-                  try {
-                    const res = await window.api.testProxy({ profileId: p.id, proxyRaw: p.proxyRaw })
-                    onNotify(
-                      res.ok
-                        ? `${p.name}: OK (${res.ip} - ${res.latencyMs}ms)`
-                        : `${p.name}: ${res.error}`,
-                      res.ok ? 'ok' : 'err'
-                    )
-                    await onRefresh()
-                  } finally {
-                    setTesting(null)
-                  }
-                }}
-              >
-                {testing === String(p.id) ? '...' : 'Test IP'}
-              </button>
-            </div>
-          ))}
-        </div>
+        {result && (
+          <Pill tone={result.ok ? 'sage' : 'brick'}>{result.text}</Pill>
+        )}
       </div>
     </NativeModal>
   )
