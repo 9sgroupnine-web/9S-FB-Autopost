@@ -83,6 +83,7 @@ export interface ScannedReel {
   reelId: string
   reelUrl: string
   viewsLabel?: string
+  views?: number
   viewsNum?: number
   thumb?: string
   caption?: string
@@ -232,13 +233,13 @@ export const posterApi = {
       { method: 'POST', body: JSON.stringify({ pages }) }
     ),
   importPagesFromSheet: (name: string) =>
-    reqJson<{ ok: boolean; pages: PosterPageRow[]; blockedSkipped?: number }>(
-      `/api/poster/accounts/${encodeURIComponent(name)}/import-pages`,
+    reqJson<{ ok: boolean; pages: PosterPageRow[]; blockedSkipped?: number; count?: number }>(
+      `/api/poster/accounts/${encodeURIComponent(name)}/import-sheet-pages`,
       { method: 'POST', body: JSON.stringify({}) }
     ),
   importPagesFromVia: (name: string) =>
-    reqJson<{ ok: boolean; pages: PosterPageRow[]; blockedSkipped?: number }>(
-      `/api/poster/accounts/${encodeURIComponent(name)}/import-pages-via`,
+    reqJson<{ ok: boolean; pages: PosterPageRow[]; blockedSkipped?: number; count?: number }>(
+      `/api/poster/accounts/${encodeURIComponent(name)}/import-via-pages`,
       { method: 'POST', body: JSON.stringify({}) }
     ),
   getAccountLogs: (name: string) =>

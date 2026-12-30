@@ -103,6 +103,21 @@ describe('Embedded fb-reel-poster backend (poster_core.mjs & server.mjs)', () =>
         })
       })
       expect(blkRes.ok).toBe(true)
+
+      // Confirm import routes match server.mjs (must NOT return 404 "API not found")
+      const impSheetRes = await fetch(`http://127.0.0.1:${port}/api/poster/accounts/nick1/import-sheet-pages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+      })
+      expect(impSheetRes.status).not.toBe(404)
+
+      const impViaRes = await fetch(`http://127.0.0.1:${port}/api/poster/accounts/nick1/import-via-pages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+      })
+      expect(impViaRes.status).not.toBe(404)
     } finally {
       child.kill()
       rmSync(tmpData, { recursive: true, force: true })

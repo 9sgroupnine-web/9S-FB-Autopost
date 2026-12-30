@@ -265,7 +265,7 @@ export default function App(): React.JSX.Element {
               <span className="truncate text-sm font-bold tracking-tight text-white">
                 9S FB Studio Poster
               </span>
-              <Pill tone="copper">v3.0.0</Pill>
+              <Pill tone="copper">v3.0.1</Pill>
               <Pill tone={serverReady ? 'sage' : 'brick'}>
                 {serverReady ? '● Core Ready' : '○ Connecting...'}
               </Pill>

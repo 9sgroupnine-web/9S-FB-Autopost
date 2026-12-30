@@ -564,7 +564,7 @@ export function ReelsViewerModal({
                       {r.caption || `Reel #${r.reelId}`}
                     </div>
                     <div className="mt-1 font-semibold text-[#80A9DE]">
-                      {r.viewsLabel || formatNumber(r.viewsNum ?? null)} views
+                      {r.viewsLabel || formatNumber(r.views ?? r.viewsNum ?? null)} views
                     </div>
                   </div>
                   <button

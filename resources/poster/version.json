@@ -1,4 +1,4 @@
 {
-  "version": "3.0.0",
-  "note": "9S FB Studio Poster v3.0.0: tích hợp trực tiếp lõi fb-reel-poster (poster_core.mjs, post_reels.mjs, server.mjs) vào giao diện tối Warm Obsidian 2 cột (Báo Cáo không cột TB, logo 9S máy bay giấy)."
+  "version": "3.0.1",
+  "note": "9S FB Studio Poster v3.0.1: sửa lỗi API not found khi Nạp Page từ Sheet/VIA (/import-sheet-pages & /import-via-pages) và đồng bộ trường views khi quét Reels."
 }
