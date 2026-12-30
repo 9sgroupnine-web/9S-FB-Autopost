@@ -8,6 +8,7 @@ import {
   FileJson,
   FileSpreadsheet,
   Film,
+  Flame,
   FolderOpen,
   Globe,
   KeyRound,
@@ -44,8 +45,10 @@ import {
   ViaReportModal
 } from './components/ViaModals'
 
-type PageFilter = 'all' | 'alive' | 'view_only' | 'reach' | 'dead' | 'zero'
+type PageFilter = 'all' | 'alive' | 'view_only' | 'viral' | 'reach' | 'dead' | 'zero'
 type PageSort = 'sheet' | 'max_view' | 'oldest'
+
+const VIRAL_VIEW_THRESHOLD = 100_000
 
 function normalizeKey(u: string): string {
   return (u || '')
@@ -63,6 +66,10 @@ function isDeadStatus(status: string): boolean {
 
 function isViewOnlyStatus(status: string): boolean {
   return (status || '').toLowerCase() === 'view_only'
+}
+
+function isViralPage(p: PosterPageRow): boolean {
+  return (p.maxViews || 0) > VIRAL_VIEW_THRESHOLD
 }
 
 function isReachPage(p: PosterPageRow): boolean {
@@ -278,8 +285,9 @@ export default function App(): React.JSX.Element {
   const filteredPages = useMemo(() => {
     const q = pageQuery.trim().toLowerCase()
     const list = pages.filter((p) => {
-      if (pageFilter === 'alive' && (isDeadStatus(p.status) || isViewOnlyStatus(p.status))) return false
+      if (pageFilter === 'alive' && (!p.status || isDeadStatus(p.status) || isViewOnlyStatus(p.status))) return false
       if (pageFilter === 'view_only' && !isViewOnlyStatus(p.status)) return false
+      if (pageFilter === 'viral' && !isViralPage(p)) return false
       if (pageFilter === 'reach' && !isReachPage(p)) return false
       if (pageFilter === 'dead' && !isDeadStatus(p.status)) return false
       if (pageFilter === 'zero' && (p.maxViews || 0) > 0) return false
@@ -303,10 +311,13 @@ export default function App(): React.JSX.Element {
   const allFilteredChecked =
     filteredPages.length > 0 && filteredPages.every((p) => selectedPageUrls.includes(p.pageUrl))
 
+  const viralCount = useMemo(() => pages.filter(isViralPage).length, [pages])
   const reachCount = useMemo(() => pages.filter(isReachPage).length, [pages])
-  const deadCount = useMemo(() => pages.filter((p) => isDeadStatus(p.status)).length, [pages])
   const viewOnlyCount = useMemo(() => pages.filter((p) => isViewOnlyStatus(p.status)).length, [pages])
-  const aliveCount = pages.length - deadCount - viewOnlyCount
+  const aliveCount = useMemo(
+    () => pages.filter((p) => p.status && !isDeadStatus(p.status) && !isViewOnlyStatus(p.status)).length,
+    [pages]
+  )
   const anyRunning = accounts.some((a) => a.running)
   const latestLog = liveLogs[liveLogs.length - 1]
 
@@ -371,7 +382,7 @@ export default function App(): React.JSX.Element {
               <span className="truncate text-sm font-bold tracking-tight text-white">
                 9S FB Studio Poster
               </span>
-              <Pill tone="copper">v3.0.3</Pill>
+              <Pill tone="copper">v3.0.4</Pill>
               <Pill tone={serverReady ? 'sage' : 'brick'}>
                 {serverReady ? '● Core Ready' : '○ Connecting...'}
               </Pill>
@@ -820,8 +831,9 @@ export default function App(): React.JSX.Element {
                 <span>
                   • Đã chọn: <strong className="text-[#EFECE6]">{selectedPageUrls.length}</strong>
                 </span>
-                <span className="text-[#4DB896]">• Còn: {aliveCount}</span>
-                {viewOnlyCount > 0 && <span className="text-[#80A9DE]">• Chỉ xem: {viewOnlyCount}</span>}
+                <span className="text-[#4DB896]">• Admin: {aliveCount}</span>
+                {viewOnlyCount > 0 && <span className="text-[#80A9DE]">• Xem: {viewOnlyCount}</span>}
+                <span className="text-[#F0936E]">• Nổ: {viralCount}</span>
                 <span className="text-[#E5A94C]">• Reach: {reachCount}</span>
                 <span className="text-[#E06262]">• Chặn: {blocked.length}</span>
               </div>
@@ -909,8 +921,9 @@ export default function App(): React.JSX.Element {
                 className="input-obs py-1 text-[11.5px]"
               >
                 <option value="all">Tất cả Page</option>
-                <option value="alive">Còn (QL)</option>
-                <option value="view_only">Chỉ xem</option>
+                <option value="alive">Admin</option>
+                <option value="view_only">Xem</option>
+                <option value="viral">Nổ (&gt;100K)</option>
                 <option value="reach">Reach (≥150)</option>
                 <option value="dead">Mất / Lỗi</option>
                 <option value="zero">0 view</option>
@@ -953,8 +966,8 @@ export default function App(): React.JSX.Element {
           >
             <table className="w-full min-w-[740px] border-separate border-spacing-0 text-left text-xs">
               <thead>
-                <tr className="bg-[#1D1C1A] text-[10.5px] font-bold uppercase tracking-wider text-[#9A968E]">
-                  <th className="w-9 border-b border-[#33312D] px-3 py-2.5">
+                <tr className="text-[10.5px] font-bold uppercase tracking-wider text-[#B5B0A6]">
+                  <th className="w-9 border-b border-[#33312D] bg-[#1D1C1A] px-3 py-2.5">
                     <input
                       type="checkbox"
                       checked={allFilteredChecked}
@@ -966,12 +979,12 @@ export default function App(): React.JSX.Element {
                       aria-label="Chọn tất cả Page"
                     />
                   </th>
-                  <th className="border-b border-[#33312D] px-3 py-2.5">Page</th>
-                  <th className="border-b border-[#33312D] px-3 py-2.5">3 bài gần</th>
-                  <th className="border-b border-[#33312D] px-3 py-2.5">Max view</th>
-                  <th className="border-b border-[#33312D] px-3 py-2.5">Cuối</th>
-                  <th className="border-b border-[#33312D] px-3 py-2.5">TT</th>
-                  <th className="border-b border-[#33312D] px-3 py-2.5 text-right">Video / Chặn</th>
+                  <th className="border-b border-[#33312D] bg-[#1D1C1A] px-3 py-2.5">Page</th>
+                  <th className="border-b border-[#33312D] bg-[#1D1C1A] px-3 py-2.5">3 bài gần</th>
+                  <th className="border-b border-[#33312D] bg-[#1D1C1A] px-3 py-2.5">Max view</th>
+                  <th className="border-b border-[#33312D] bg-[#1D1C1A] px-3 py-2.5">Cuối</th>
+                  <th className="border-b border-[#33312D] bg-[#1D1C1A] px-3 py-2.5">TT</th>
+                  <th className="border-b border-[#33312D] bg-[#1D1C1A] px-3 py-2.5 text-right">Video / Chặn</th>
                 </tr>
               </thead>
               <tbody>
@@ -986,6 +999,7 @@ export default function App(): React.JSX.Element {
                 ) : (
                   filteredPages.map((pg) => {
                     const checked = selectedPageUrls.includes(pg.pageUrl)
+                    const viral = isViralPage(pg)
                     const reach = isReachPage(pg)
                     const dead = isDeadStatus(pg.status)
                     const viewOnly = isViewOnlyStatus(pg.status)
@@ -993,22 +1007,18 @@ export default function App(): React.JSX.Element {
                       ? 'brick'
                       : viewOnly
                         ? 'steel'
-                        : reach
-                          ? 'amber'
-                          : pg.status
-                            ? 'sage'
-                            : 'muted'
+                        : pg.status
+                          ? 'sage'
+                          : 'muted'
                     const statusLabel = dead
                       ? pg.status === 'missing'
                         ? 'Mất'
                         : 'Lỗi'
                       : viewOnly
-                        ? 'Chỉ xem'
-                        : reach
-                          ? 'Reach'
-                          : pg.status
-                            ? 'Còn'
-                            : '—'
+                        ? 'Xem'
+                        : pg.status
+                          ? 'Admin'
+                          : '—'
                     const displayName = pg.pageName || pg.label || pg.pageUrl.replace(/^https?:\/\/(www\.)?facebook\.com\//i, '')
 
                     return (
@@ -1050,11 +1060,15 @@ export default function App(): React.JSX.Element {
                               <strong className="font-mono text-[#EFECE6]">
                                 {formatNumber(pg.maxViews)}
                               </strong>
-                              {reach && (
+                              {viral ? (
+                                <Pill tone="copper">
+                                  <Flame className="h-2.5 w-2.5" /> Nổ
+                                </Pill>
+                              ) : reach ? (
                                 <Pill tone="amber">
                                   <Zap className="h-2.5 w-2.5" /> Reach
                                 </Pill>
-                              )}
+                              ) : null}
                             </div>
                           ) : (
                             <span className="text-[#757169]">—</span>

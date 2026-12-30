@@ -1,4 +1,4 @@
 {
-  "version": "3.0.3",
-  "note": "9S FB Studio Poster v3.0.3: tự động bật nút Thêm nhãn AI (đa ngôn ngữ VI/EN/ID/TH/ES/PT/FR/JA/KO/ZH) trước khi bấm Đăng trong cả hai luồng tạo thước phim."
+  "version": "3.0.4",
+  "note": "9S FB Studio Poster v3.0.4: thêm nhãn Nổ khi Max View > 100K (kèm lọc Nổ), hiển thị rõ cột TT (Admin / Xem / Mất / Lỗi), sửa nền đục thanh tiêu đề bảng khi cuộn, giữ nguyên tự động bật Thêm nhãn AI."
 }
