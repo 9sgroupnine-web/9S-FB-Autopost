@@ -118,6 +118,12 @@ describe('Embedded fb-reel-poster backend (poster_core.mjs & server.mjs)', () =>
         body: JSON.stringify({})
       })
       expect(impViaRes.status).not.toBe(404)
+
+      const pcRes = await fetch(`http://127.0.0.1:${port}/api/poster/accounts/nick1/page-check`)
+      expect(pcRes.ok).toBe(true)
+      const pcJson = (await pcRes.json()) as { exists: boolean; results: unknown[]; summary: unknown }
+      expect(Array.isArray(pcJson.results)).toBe(true)
+      expect(pcJson.summary).toBeTruthy()
     } finally {
       child.kill()
       rmSync(tmpData, { recursive: true, force: true })

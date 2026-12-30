@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Ban,
   Check,
@@ -44,16 +44,29 @@ import {
   ViaReportModal
 } from './components/ViaModals'
 
-type PageFilter = 'all' | 'alive' | 'reach' | 'dead' | 'zero'
+type PageFilter = 'all' | 'alive' | 'view_only' | 'reach' | 'dead' | 'zero'
 type PageSort = 'sheet' | 'max_view' | 'oldest'
+
+function normalizeKey(u: string): string {
+  return (u || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\/(www\.|m\.|mbasic\.|web\.)?/, 'https://')
+    .replace(/[?&](fbclid|mibextid|__cft__[^=]*|__tn__)=[^&]*/g, '')
+    .replace(/\/+$/, '')
+}
 
 function isDeadStatus(status: string): boolean {
   const s = (status || '').toLowerCase()
   return s === 'missing' || s === 'error' || s === 'dead'
 }
 
+function isViewOnlyStatus(status: string): boolean {
+  return (status || '').toLowerCase() === 'view_only'
+}
+
 function isReachPage(p: PosterPageRow): boolean {
-  return (p.status || '').toLowerCase() === 'hot' || (p.maxViews || 0) >= 200
+  return (p.status || '').toLowerCase() === 'hot' || (p.maxViews || 0) >= 150
 }
 
 function formatLastHours(h: number | null): string {
@@ -80,6 +93,18 @@ export default function App(): React.JSX.Element {
   const [pageQuery, setPageQuery] = useState('')
   const [busyAction, setBusyAction] = useState<string | null>(null)
 
+  const activeViaRef = useRef<string>('')
+  const lastCheckSigRef = useRef<string>('')
+  const blockedKeysRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    activeViaRef.current = activeViaName
+  }, [activeViaName])
+
+  useEffect(() => {
+    blockedKeysRef.current = new Set(blocked.map((b) => normalizeKey(b.pageUrl)))
+  }, [blocked])
+
   // Modals
   const [editViaOpen, setEditViaOpen] = useState(false)
   const [editingVia, setEditingVia] = useState<PosterAccount | null>(null)
@@ -103,8 +128,58 @@ export default function App(): React.JSX.Element {
       return
     }
     try {
-      const res = await posterApi.getAccountPages(viaName)
-      setPages(res.pages || [])
+      const [pagesRes, checkRes] = await Promise.all([
+        posterApi.getAccountPages(viaName).catch(() => ({ name: viaName, pages: [] as PosterPageRow[] })),
+        posterApi.getPageCheck(viaName).catch(() => ({ exists: false, results: [] }))
+      ])
+
+      const blockedSet = blockedKeysRef.current
+      const checkByUrl = new Map<string, (typeof checkRes.results)[number]>()
+      for (const r of checkRes.results || []) {
+        if (!r?.pageUrl) continue
+        checkByUrl.set(normalizeKey(r.pageUrl), r)
+      }
+
+      const seen = new Set<string>()
+      const merged: PosterPageRow[] = []
+
+      for (const p of pagesRes.pages || []) {
+        const key = normalizeKey(p.pageUrl)
+        if (!key || blockedSet.has(key) || seen.has(key)) continue
+        seen.add(key)
+        const c = checkByUrl.get(key)
+        merged.push({
+          ...p,
+          pageName: c?.pageName || p.pageName || '',
+          status: c?.status || p.status || '',
+          note: c?.note || p.note || '',
+          recentLabels: c?.recentLabels?.length ? c.recentLabels : p.recentLabels || [],
+          maxViews: c?.maxViews ?? p.maxViews ?? 0,
+          avgViews: c?.avgViews ?? p.avgViews ?? null,
+          lastPostHoursAgo: c?.lastPostHoursAgo ?? p.lastPostHoursAgo ?? null
+        })
+      }
+
+      // Also include Pages present only in page_check.json (e.g. checked directly from Google Sheet)
+      for (const r of checkRes.results || []) {
+        const key = normalizeKey(r.pageUrl)
+        if (!key || blockedSet.has(key) || seen.has(key)) continue
+        seen.add(key)
+        merged.push({
+          id: r.id || '',
+          pageUrl: r.pageUrl,
+          label: r.pageName || '',
+          pageName: r.pageName || '',
+          status: r.status || '',
+          note: r.note || '',
+          recentLabels: r.recentLabels || [],
+          maxViews: r.maxViews ?? 0,
+          avgViews: r.avgViews ?? null,
+          lastPostHoursAgo: r.lastPostHoursAgo ?? null
+        })
+      }
+
+      setPages(merged)
     } catch {
       setPages([])
     }
@@ -119,14 +194,17 @@ export default function App(): React.JSX.Element {
       ])
       setServerReady(true)
       const list = accRes.accounts || []
+      const blkList = blkRes.blocked || []
+      blockedKeysRef.current = new Set(blkList.map((b) => normalizeKey(b.pageUrl)))
       setAccounts(list)
-      setBlocked(blkRes.blocked || [])
+      setBlocked(blkList)
       if (exRes) setExchange(exRes)
 
       const nextActive =
         activeViaName && list.some((a) => a.name === activeViaName)
           ? activeViaName
           : list[0]?.name || ''
+      activeViaRef.current = nextActive
       setActiveViaName(nextActive)
       if (nextActive) await loadPagesForVia(nextActive)
       else setPages([])
@@ -143,13 +221,39 @@ export default function App(): React.JSX.Element {
       cleanupSse = posterApi.subscribeEvents({
         onStatus: (data) => {
           setServerReady(true)
-          if (Array.isArray(data.accounts)) setAccounts(data.accounts)
+          if (Array.isArray(data.accounts)) {
+            setAccounts(data.accounts)
+            const curName = activeViaRef.current
+            const curAcc = data.accounts.find((a) => a.name === curName)
+            if (curAcc) {
+              const s = curAcc.pageCheckSummary
+              const sig = `${curName}|${curAcc.running}|${s?.checked ?? 0}|${s?.admin ?? 0}|${s?.hot ?? 0}|${s?.viewOnly ?? 0}|${s?.missing ?? 0}|${s?.error ?? 0}|${curAcc.savedPagesCount}`
+              if (curAcc.running || sig !== lastCheckSigRef.current) {
+                lastCheckSigRef.current = sig
+                void loadPagesForVia(curName)
+              }
+            }
+          }
           if (typeof data.blockedPagesCount === 'number') {
-            void posterApi.getBlockedPages().then((b) => setBlocked(b.blocked || [])).catch(() => {})
+            void posterApi
+              .getBlockedPages()
+              .then((b) => {
+                const blkList = b.blocked || []
+                blockedKeysRef.current = new Set(blkList.map((x) => normalizeKey(x.pageUrl)))
+                setBlocked(blkList)
+              })
+              .catch(() => {})
           }
         },
         onLog: (entry) => {
           setLiveLogs((prev) => [...prev.slice(-300), entry])
+          if (
+            activeViaRef.current &&
+            entry.name === activeViaRef.current &&
+            /Hoàn tất kiểm tra|Dòng\s+\d+\s+\|/i.test(entry.text)
+          ) {
+            void loadPagesForVia(activeViaRef.current)
+          }
         }
       })
     })()
@@ -174,7 +278,8 @@ export default function App(): React.JSX.Element {
   const filteredPages = useMemo(() => {
     const q = pageQuery.trim().toLowerCase()
     const list = pages.filter((p) => {
-      if (pageFilter === 'alive' && isDeadStatus(p.status)) return false
+      if (pageFilter === 'alive' && (isDeadStatus(p.status) || isViewOnlyStatus(p.status))) return false
+      if (pageFilter === 'view_only' && !isViewOnlyStatus(p.status)) return false
       if (pageFilter === 'reach' && !isReachPage(p)) return false
       if (pageFilter === 'dead' && !isDeadStatus(p.status)) return false
       if (pageFilter === 'zero' && (p.maxViews || 0) > 0) return false
@@ -200,7 +305,8 @@ export default function App(): React.JSX.Element {
 
   const reachCount = useMemo(() => pages.filter(isReachPage).length, [pages])
   const deadCount = useMemo(() => pages.filter((p) => isDeadStatus(p.status)).length, [pages])
-  const aliveCount = pages.length - deadCount
+  const viewOnlyCount = useMemo(() => pages.filter((p) => isViewOnlyStatus(p.status)).length, [pages])
+  const aliveCount = pages.length - deadCount - viewOnlyCount
   const anyRunning = accounts.some((a) => a.running)
   const latestLog = liveLogs[liveLogs.length - 1]
 
@@ -265,7 +371,7 @@ export default function App(): React.JSX.Element {
               <span className="truncate text-sm font-bold tracking-tight text-white">
                 9S FB Studio Poster
               </span>
-              <Pill tone="copper">v3.0.1</Pill>
+              <Pill tone="copper">v3.0.2</Pill>
               <Pill tone={serverReady ? 'sage' : 'brick'}>
                 {serverReady ? '● Core Ready' : '○ Connecting...'}
               </Pill>
@@ -523,7 +629,14 @@ export default function App(): React.JSX.Element {
                         <>
                           <br />
                           Còn: <strong className="text-[#EFECE6]">{pc.admin ?? 0}</strong> •{' '}
-                          <span className="text-[#E5A94C]">Reach: {pc.hot ?? 0}</span> •{' '}
+                          <span className="text-[#E5A94C]">Reach: {pc.hot ?? 0}</span>
+                          {(pc.viewOnly ?? 0) > 0 && (
+                            <>
+                              {' • '}
+                              <span className="text-[#80A9DE]">Xem: {pc.viewOnly}</span>
+                            </>
+                          )}{' '}
+                          •{' '}
                           <span className="text-[#E06262]">
                             Mất/Lỗi: {(pc.missing ?? 0) + (pc.error ?? 0)}
                           </span>
@@ -708,6 +821,7 @@ export default function App(): React.JSX.Element {
                   • Đã chọn: <strong className="text-[#EFECE6]">{selectedPageUrls.length}</strong>
                 </span>
                 <span className="text-[#4DB896]">• Còn: {aliveCount}</span>
+                {viewOnlyCount > 0 && <span className="text-[#80A9DE]">• Chỉ xem: {viewOnlyCount}</span>}
                 <span className="text-[#E5A94C]">• Reach: {reachCount}</span>
                 <span className="text-[#E06262]">• Chặn: {blocked.length}</span>
               </div>
@@ -795,8 +909,9 @@ export default function App(): React.JSX.Element {
                 className="input-obs py-1 text-[11.5px]"
               >
                 <option value="all">Tất cả Page</option>
-                <option value="alive">Còn</option>
-                <option value="reach">Reach</option>
+                <option value="alive">Còn (QL)</option>
+                <option value="view_only">Chỉ xem</option>
+                <option value="reach">Reach (≥150)</option>
                 <option value="dead">Mất / Lỗi</option>
                 <option value="zero">0 view</option>
               </select>
@@ -873,16 +988,27 @@ export default function App(): React.JSX.Element {
                     const checked = selectedPageUrls.includes(pg.pageUrl)
                     const reach = isReachPage(pg)
                     const dead = isDeadStatus(pg.status)
-                    const statusTone = dead ? 'brick' : reach ? 'amber' : pg.status ? 'sage' : 'muted'
+                    const viewOnly = isViewOnlyStatus(pg.status)
+                    const statusTone = dead
+                      ? 'brick'
+                      : viewOnly
+                        ? 'steel'
+                        : reach
+                          ? 'amber'
+                          : pg.status
+                            ? 'sage'
+                            : 'muted'
                     const statusLabel = dead
                       ? pg.status === 'missing'
                         ? 'Mất'
                         : 'Lỗi'
-                      : reach
-                        ? 'Reach'
-                        : pg.status
-                          ? 'Còn'
-                          : '—'
+                      : viewOnly
+                        ? 'Chỉ xem'
+                        : reach
+                          ? 'Reach'
+                          : pg.status
+                            ? 'Còn'
+                            : '—'
                     const displayName = pg.pageName || pg.label || pg.pageUrl.replace(/^https?:\/\/(www\.)?facebook\.com\//i, '')
 
                     return (
@@ -937,7 +1063,7 @@ export default function App(): React.JSX.Element {
                         <td className="border-b border-[#242320] px-3 py-2.5 font-semibold text-[#4DB896] whitespace-nowrap">
                           {formatLastHours(pg.lastPostHoursAgo)}
                         </td>
-                        <td className="border-b border-[#242320] px-3 py-2.5">
+                        <td className="border-b border-[#242320] px-3 py-2.5" title={pg.note || undefined}>
                           <Pill tone={statusTone}>{statusLabel}</Pill>
                         </td>
                         <td className="border-b border-[#242320] px-3 py-2.5 text-right whitespace-nowrap">

@@ -47,10 +47,38 @@ export interface PosterPageRow {
   label: string
   pageName: string
   status: string
+  note?: string
   recentLabels: string[]
   maxViews: number
   avgViews: number | null
   lastPostHoursAgo: number | null
+}
+
+export interface PageCheckReport {
+  exists: boolean
+  checkedAt?: string
+  finished?: boolean
+  results: Array<{
+    rowNum?: number
+    id?: string
+    pageUrl: string
+    pageName?: string
+    status?: string
+    note?: string
+    recentLabels?: string[]
+    maxViews?: number
+    avgViews?: number | null
+    lastPostHoursAgo?: number | null
+  }>
+  summary?: {
+    total?: number
+    checked?: number
+    admin?: number
+    hot?: number
+    viewOnly?: number
+    missing?: number
+    error?: number
+  }
 }
 
 export interface BlockedPageEntry {
@@ -226,6 +254,10 @@ export const posterApi = {
   getAccountPages: (name: string) =>
     reqJson<{ name: string; pages: PosterPageRow[] }>(
       `/api/poster/accounts/${encodeURIComponent(name)}/pages`
+    ),
+  getPageCheck: (name: string) =>
+    reqJson<PageCheckReport>(
+      `/api/poster/accounts/${encodeURIComponent(name)}/page-check`
     ),
   saveAccountPages: (name: string, pages: Array<{ id?: string; pageUrl: string; label?: string }>) =>
     reqJson<{ ok: boolean; pages: PosterPageRow[] }>(
