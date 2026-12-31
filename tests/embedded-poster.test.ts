@@ -254,4 +254,100 @@ describe('Embedded fb-reel-poster backend (poster_core.mjs & server.mjs)', () =>
       rmSync(tmpData, { recursive: true, force: true })
     }
   })
+
+  it('parses messy Google Sheet CSV accurately with quotes, Page ID/Name columns, subdomains, and normPageKey merging', async () => {
+    const tmpData = mkdtempSync(join(tmpdir(), '9s-poster-sheet-'))
+    process.env.POSTER_DATA_DIR = tmpData
+
+    try {
+      const core = await import(`${POSTER_DIR_CODE}/poster_core.mjs?ts=${Date.now()}`)
+
+      // Test URL cleaning
+      expect(core.extractCleanFbPageUrl('web.facebook.com/profile.php?id=61598202629168&sk=reels_tab&fbclid=abc')).toEqual({
+        pageUrl: 'https://www.facebook.com/profile.php?id=61598202629168',
+        extractedId: '61598202629168',
+        embeddedLabel: ''
+      })
+      expect(core.extractCleanFbPageUrl('61597916891650')).toEqual({
+        pageUrl: 'https://www.facebook.com/profile.php?id=61597916891650',
+        extractedId: '61597916891650',
+        embeddedLabel: ''
+      })
+      expect(core.extractCleanFbPageUrl('My Cool Page - https://m.facebook.com/MyCoolPage/reels/?ref=123')).toEqual({
+        pageUrl: 'https://www.facebook.com/MyCoolPage',
+        extractedId: '',
+        embeddedLabel: 'My Cool Page'
+      })
+
+      // Test CSV with Row 1 title, Row 2 headers where "Page ID" comes BEFORE "Link Page",
+      // plus "Page Name", multiline quoted caption with escaped quotes, duplicate, blocked, and invalid row
+      const csv = [
+        'Sheet Title Confidential,,,,',
+        'Page ID,Link Page,Page Name,Conten,Chap',
+        '1,https://www.facebook.com/profile.php?id=61598202629168,Wyatt Moreno,"Line 1\n""Someone told me""\nLine 3",https://x.com/1',
+        '2,https://web.facebook.com/profile.php?id=61598202629168&sk=reels_tab,Wyatt Dup,"Duplicate URL",https://x.com/2',
+        '3,facebook.com/profile.php?id=61597916891650,,No Name Here,https://x.com/3',
+        '4,https://m.facebook.com/profile.php?id=61598380581743,Blocked Page,"Should skip",https://x.com/4',
+        '5,not-a-valid-url,Bad Row,"Bad",https://x.com/5',
+        '6,https://www.facebook.com/profile.php?id=61598047236387,Annie Watts,"After quote row",https://x.com/6'
+      ].join('\n')
+
+      const prevLabels = new Map([['id:61597916891650', 'Skylar Wiley']])
+      const blocked = new Set(['id:61598380581743'])
+      const parsed = core.parseSheetPagesFromCsv(csv, { blockedKeys: blocked, prevLabelByKey: prevLabels })
+
+      expect(parsed.detectedHeaderRow).toBe(2)
+      expect(parsed.detectedColumns).toEqual({ id: 0, page: 1, name: 2 })
+      expect(parsed.totalRowsScanned).toBe(6)
+      expect(parsed.duplicateSkipped).toBe(1)
+      expect(parsed.blockedSkipped).toBe(1)
+      expect(parsed.invalidSkipped).toBe(1)
+      expect(parsed.pages).toHaveLength(3)
+      expect(parsed.pages[0]).toEqual({
+        id: '1',
+        pageUrl: 'https://www.facebook.com/profile.php?id=61598202629168',
+        label: 'Wyatt Moreno'
+      })
+      expect(parsed.pages[1]).toEqual({
+        id: '3',
+        pageUrl: 'https://www.facebook.com/profile.php?id=61597916891650',
+        label: 'Skylar Wiley'
+      })
+      expect(parsed.pages[2]).toEqual({
+        id: '6',
+        pageUrl: 'https://www.facebook.com/profile.php?id=61598047236387',
+        label: 'Annie Watts'
+      })
+
+      // Test normPageKey merge between saved page URL and different subdomain/query in page_check.json
+      core.savePosterAccounts([{ name: 'FbSheet', sheet: '', delaySeconds: 15, minHoursBetweenPosts: 4 }])
+      core.savePagesForAccount('FbSheet', parsed.pages)
+      const logsDir = join(tmpData, 'logs', 'FbSheet')
+      mkdirSync(logsDir, { recursive: true })
+      writeFileSync(
+        join(logsDir, 'page_check.json'),
+        JSON.stringify({
+          finished: true,
+          results: [
+            {
+              pageUrl: 'https://m.facebook.com/profile.php?id=61598202629168&sk=reels_tab',
+              pageName: 'Wyatt Moreno Checked',
+              status: 'admin',
+              followers: 15400,
+              followersLabel: '15.4K',
+              maxViews: 2400
+            }
+          ]
+        }),
+        'utf8'
+      )
+      const merged = core.getSavedPagesForAccount('FbSheet')
+      expect(merged[0].status).toBe('admin')
+      expect(merged[0].followers).toBe(15400)
+      expect(merged[0].maxViews).toBe(2400)
+      expect(merged[0].pageName).toBe('Wyatt Moreno Checked')
+    } finally {
+      rmSync(tmpData, { recursive: true, force: true })
+    }
+  })
 })

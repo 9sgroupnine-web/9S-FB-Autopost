@@ -1,6 +1,6 @@
 {
   "name": "9s-fb-autopost",
-  "version": "3.0.8",
+  "version": "3.0.9",
   "description": "9S FB Studio Poster - Powered by fb-reel-poster core (poster_core.mjs, post_reels.mjs, server.mjs) inside a custom Warm Obsidian 2-column Electron UI",
   "main": "./out/main/index.js",
   "author": "9sgroupnine-web",

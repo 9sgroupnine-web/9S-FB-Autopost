@@ -186,10 +186,18 @@ function saveState(state) {
 }
 
 function toCsvExportUrl(sheetUrl) {
-  const m = sheetUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  const s = String(sheetUrl || '').trim();
+  if (/\/export\?.*format=csv/i.test(s) || /\/pub\?.*output=csv/i.test(s)) return s;
+  const pubMatch = s.match(/\/spreadsheets\/d\/e\/([a-zA-Z0-9-_]+)/);
+  if (pubMatch) {
+    const gidMatch = s.match(/[?&#]gid=(\d+)/);
+    const gid = gidMatch ? `&gid=${gidMatch[1]}` : '';
+    return `https://docs.google.com/spreadsheets/d/e/${pubMatch[1]}/pub?output=csv${gid}`;
+  }
+  const m = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
   if (!m) throw new Error(`Không nhận diện được ID Google Sheet từ URL: ${sheetUrl}`);
   const id = m[1];
-  const gidMatch = sheetUrl.match(/[?#&]gid=(\d+)/);
+  const gidMatch = s.match(/[?#&]gid=(\d+)/);
   const gid = gidMatch ? gidMatch[1] : '0';
   return `https://docs.google.com/spreadsheets/d/${id}/export?format=csv&gid=${gid}`;
 }
@@ -200,13 +208,17 @@ async function loadSheetRows(source) {
   }
   let csvText;
   if (/^https?:\/\//i.test(source)) {
-    const csvUrl = source.includes('/export?') ? source : toCsvExportUrl(source);
+    const csvUrl = toCsvExportUrl(source);
     log(`Đang tải dữ liệu trang tính...`);
     const res = await fetch(csvUrl, { redirect: 'follow' });
     if (!res.ok) {
       throw new Error(`Không tải được trang tính (HTTP ${res.status}). Hãy đảm bảo link đúng và đã bật quyền xem "Bất kỳ ai có đường liên kết".`);
     }
     csvText = await res.text();
+    const ct = String(res.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('text/html') || /^\s*(?:<!doctype html|<html)/i.test(csvText)) {
+      throw new Error('Google Sheet đang ở chế độ riêng tư hoặc link chưa đúng — hãy chia sẻ "Bất kỳ ai có đường liên kết đều xem được".');
+    }
   } else {
     const fullPath = path.resolve(source);
     if (!fs.existsSync(fullPath)) throw new Error(`Không tìm thấy file CSV: ${fullPath}`);
@@ -215,11 +227,21 @@ async function loadSheetRows(source) {
 
   // Row 1 (index 0) is intentionally IGNORED (contains sheet title / sensitive info).
   // Row 2 (index 1) is the header row: ID, Page, Link File, Conten, Chap
-  const records = parse(csvText, {
-    bom: true,
-    relax_column_count: true,
-    skip_empty_lines: false,
-  });
+  let records;
+  try {
+    records = parse(csvText, {
+      bom: true,
+      relax_column_count: true,
+      skip_empty_lines: false,
+    });
+  } catch {
+    records = parse(csvText, {
+      bom: true,
+      relax_column_count: true,
+      relax_quotes: true,
+      skip_empty_lines: false,
+    });
+  }
 
   if (records.length < 3) {
     throw new Error(`Trang tính chỉ có ${records.length} dòng, không đủ dữ liệu.`);
@@ -231,8 +253,15 @@ async function loadSheetRows(source) {
     return idx >= 0 ? idx : fallbackIdx;
   };
 
-  const colId = findCol(['id'], 0);
-  const colPage = findCol(['page'], 1);
+  let colPage = headers.findIndex((h) => /(link\s*page|page\s*url|url\s*page|link\s*fanpage|fanpage\s*url)/i.test(h));
+  if (colPage < 0) {
+    colPage = headers.findIndex((h) => /\b(page|fanpage|trang)\b/i.test(h)
+      && !/\b(id|name|tên|ten|status|trạng|note|ghi\s*chú|follow|view|reach)\b/i.test(h));
+  }
+  if (colPage < 0) colPage = findCol(['page'], 1);
+
+  let colId = headers.findIndex((h, idx) => idx !== colPage && /^(id|page\s*id|id\s*page|uid|stt)$/i.test(h));
+  if (colId < 0) colId = findCol(['id'], 0);
   const colFile = findCol(['link file', 'file', 'video'], 2);
   const colContent = findCol(['conten', 'content', 'caption'], 3);
   const colChap = findCol(['chap', 'link chap', 'comment'], 4);

@@ -54,12 +54,23 @@ type PageSort = 'sheet' | 'max_view' | 'followers' | 'oldest'
 const VIRAL_VIEW_THRESHOLD = 100_000
 
 function normalizeKey(u: string): string {
-  return (u || '')
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\/(www\.|m\.|mbasic\.|web\.)?/, 'https://')
-    .replace(/[?&](fbclid|mibextid|__cft__[^=]*|__tn__)=[^&]*/g, '')
-    .replace(/\/+$/, '')
+  const s = (u || '').trim().toLowerCase()
+  if (!s) return ''
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`)
+    if (/\/profile\.php$/i.test(parsed.pathname)) {
+      const id = (parsed.searchParams.get('id') || '').replace(/\D/g, '')
+      if (id) return `id:${id}`
+    }
+    const host = parsed.hostname.replace(/^(www\.|m\.|mbasic\.|web\.)/i, '')
+    const pathClean = parsed.pathname.replace(/\/(reels|videos|photos|about|posts)\/?$/i, '').replace(/\/+$/, '')
+    return `${host}${pathClean}`
+  } catch {
+    return s
+      .replace(/^https?:\/\/(www\.|m\.|mbasic\.|web\.)?/, 'https://')
+      .replace(/[?&](fbclid|mibextid|__cft__[^=]*|__tn__)=[^&]*/g, '')
+      .replace(/\/+$/, '')
+  }
 }
 
 function isDeadStatus(status: string): boolean {
@@ -127,7 +138,7 @@ export default function App(): React.JSX.Element {
   const [updateOpen, setUpdateOpen] = useState(false)
   const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatus>({
     phase: 'idle',
-    currentVersion: '3.0.8',
+    currentVersion: '3.0.9',
     availableVersion: null,
     releaseNotes: null,
     releaseDate: null,
@@ -432,7 +443,7 @@ export default function App(): React.JSX.Element {
               <span className="truncate text-sm font-bold tracking-tight text-white">
                 9S FB Studio Poster
               </span>
-              <Pill tone="copper">v{updaterStatus.currentVersion || '3.0.8'}</Pill>
+              <Pill tone="copper">v{updaterStatus.currentVersion || '3.0.9'}</Pill>
               <Pill tone={serverReady ? 'sage' : 'brick'}>
                 {serverReady ? '● Core Ready' : '○ Connecting...'}
               </Pill>
@@ -980,9 +991,16 @@ export default function App(): React.JSX.Element {
                   setBusyAction('sheet')
                   try {
                     const r = await posterApi.importPagesFromSheet(activeVia.name)
-                    notify(
-                      `Nạp Sheet: ${r.pages?.length ?? 0} Page (bỏ qua ${r.blockedSkipped ?? 0} Page chặn).`
-                    )
+                    const details = [
+                      r.totalRowsScanned ? `quét ${r.totalRowsScanned} dòng` : '',
+                      r.detectedHeaderRow ? `tiêu đề #${r.detectedHeaderRow}` : '',
+                      r.duplicateSkipped ? `trùng ${r.duplicateSkipped}` : '',
+                      `chặn ${r.blockedSkipped ?? 0}`,
+                      r.invalidSkipped ? `bỏ qua lỗi ${r.invalidSkipped}` : ''
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                    notify(`Nạp Sheet: ${r.pages?.length ?? 0} Page (${details}).`)
                     await refreshAll()
                   } catch (e) {
                     notify(e instanceof Error ? e.message : String(e), 'err')

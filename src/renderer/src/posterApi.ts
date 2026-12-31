@@ -287,7 +287,16 @@ export const posterApi = {
       { method: 'POST', body: JSON.stringify({ pages }) }
     ),
   importPagesFromSheet: (name: string) =>
-    reqJson<{ ok: boolean; pages: PosterPageRow[]; blockedSkipped?: number; count?: number }>(
+    reqJson<{
+      ok: boolean
+      pages: PosterPageRow[]
+      blockedSkipped?: number
+      duplicateSkipped?: number
+      invalidSkipped?: number
+      totalRowsScanned?: number
+      detectedHeaderRow?: number
+      count?: number
+    }>(
       `/api/poster/accounts/${encodeURIComponent(name)}/import-sheet-pages`,
       { method: 'POST', body: JSON.stringify({}) }
     ),

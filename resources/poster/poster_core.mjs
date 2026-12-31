@@ -447,15 +447,18 @@ export function getSavedPagesForAccount(name) {
       try {
         const pc = JSON.parse(fs.readFileSync(pcFile, 'utf8'));
         for (const r of (pc.results || [])) {
-          if (r.pageUrl) pcMap.set(r.pageUrl.trim().toLowerCase(), r);
+          if (!r?.pageUrl) continue;
+          const k = normPageKey(r.pageUrl) || r.pageUrl.trim().toLowerCase();
+          if (k) pcMap.set(k, r);
         }
       } catch {}
     }
   }
   return list.map((p) => {
-    const check = pcMap.get(String(p.pageUrl || '').trim().toLowerCase()) || null;
+    const k = normPageKey(p.pageUrl) || String(p.pageUrl || '').trim().toLowerCase();
+    const check = (k ? pcMap.get(k) : null) || null;
     return {
-      id: p.id || '',
+      id: p.id || (check?.id || ''),
       pageUrl: p.pageUrl || '',
       label: p.label || (check?.pageName || ''),
       pageName: check?.pageName || '',
@@ -477,7 +480,7 @@ export function savePagesForAccount(name, pages) {
   for (const p of (Array.isArray(pages) ? pages : [])) {
     const pageUrl = String(p.pageUrl || '').trim();
     if (!pageUrl) continue;
-    const key = pageUrl.toLowerCase();
+    const key = normPageKey(pageUrl) || pageUrl.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     clean.push({
@@ -491,7 +494,7 @@ export function savePagesForAccount(name, pages) {
   return clean;
 }
 
-// Lightweight RFC-4180 CSV parser (handles quoted multiline fields safely)
+// Lightweight RFC-4180 CSV parser (kept as fallback if csv-parse fails unexpectedly)
 function parseCsv(text) {
   const rows = [];
   let row = [];
@@ -524,18 +527,281 @@ function parseCsv(text) {
   return rows;
 }
 
+function parseSheetCsvRecords(csvText) {
+  const cleanText = String(csvText || '').replace(/^\uFEFF/, '');
+  try {
+    return parseCsvSync(cleanText, {
+      bom: true,
+      relax_column_count: true,
+      skip_empty_lines: false,
+    });
+  } catch {
+    try {
+      return parseCsvSync(cleanText, {
+        bom: true,
+        relax_column_count: true,
+        relax_quotes: true,
+        skip_empty_lines: false,
+      });
+    } catch {
+      return parseCsv(cleanText);
+    }
+  }
+}
+
 function toCsvExportUrl(sheetUrl) {
-  const m = String(sheetUrl || '').match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  const s = String(sheetUrl || '').trim();
+  if (/\/export\?.*format=csv/i.test(s) || /\/pub\?.*output=csv/i.test(s)) return s;
+  const pubMatch = s.match(/\/spreadsheets\/d\/e\/([a-zA-Z0-9-_]+)/);
+  if (pubMatch) {
+    const gidMatch = s.match(/[?&#]gid=(\d+)/);
+    const gid = gidMatch ? `&gid=${gidMatch[1]}` : '';
+    return `https://docs.google.com/spreadsheets/d/e/${pubMatch[1]}/pub?output=csv${gid}`;
+  }
+  const m = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
   if (!m) throw new Error('Link Google Sheet không hợp lệ.');
   const id = m[1];
-  const gidMatch = String(sheetUrl).match(/[?&#]gid=(\d+)/);
+  const gidMatch = s.match(/[?&#]gid=(\d+)/);
   const gid = gidMatch ? gidMatch[1] : '0';
   return `https://docs.google.com/spreadsheets/d/${id}/export?format=csv&gid=${gid}`;
 }
 
+export function extractCleanFbPageUrl(raw) {
+  const cleaned = String(raw || '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim();
+  if (!cleaned) return { pageUrl: '', extractedId: '', embeddedLabel: '' };
+
+  // Support bare numeric Facebook Page ID (9-18 digits)
+  if (/^\d{9,18}$/.test(cleaned)) {
+    return {
+      pageUrl: `https://www.facebook.com/profile.php?id=${cleaned}`,
+      extractedId: cleaned,
+      embeddedLabel: '',
+    };
+  }
+
+  // Extract first Facebook URL even if wrapped in text (e.g. "Page Name - https://www.facebook.com/...")
+  const urlMatch = cleaned.match(/(?:https?:\/\/)?(?:www\.|m\.|mbasic\.|web\.)?(?:facebook\.com|fb\.com)\/[^\s"'<>|]+/i);
+  if (!urlMatch) return { pageUrl: '', extractedId: '', embeddedLabel: '' };
+
+  let rawUrl = urlMatch[0].replace(/[),.;]+$/, '');
+  if (!/^https?:\/\//i.test(rawUrl)) rawUrl = `https://${rawUrl}`;
+
+  let embeddedLabel = '';
+  if (urlMatch.index !== undefined && urlMatch.index > 0) {
+    const before = cleaned.slice(0, urlMatch.index).replace(/[\s\-–—:|,]+$/g, '').trim();
+    if (before && before.length <= 80 && !/^https?:/i.test(before)) embeddedLabel = before;
+  }
+
+  try {
+    const u = new URL(rawUrl);
+    if (!/(^|\.)(facebook|fb)\.com$/i.test(u.hostname)) {
+      return { pageUrl: '', extractedId: '', embeddedLabel: '' };
+    }
+    // Canonicalize subdomain to www.facebook.com and strip tracking params
+    const pathLower = u.pathname.toLowerCase();
+    if (/\/profile\.php$/i.test(pathLower)) {
+      const id = (u.searchParams.get('id') || '').replace(/\D/g, '');
+      if (!id) return { pageUrl: '', extractedId: '', embeddedLabel: '' };
+      return {
+        pageUrl: `https://www.facebook.com/profile.php?id=${id}`,
+        extractedId: id,
+        embeddedLabel,
+      };
+    }
+    // Reject non-page Facebook paths (posts, reels, share, watch, groups, login, etc.)
+    if (/^\/(?:$|login|checkpoint|recover|home\.php|watch|gaming|marketplace|messages|notifications|settings|help|policies)/i.test(pathLower)) {
+      return { pageUrl: '', extractedId: '', embeddedLabel: '' };
+    }
+    const cleanPath = u.pathname
+      .replace(/\/(reels|videos|photos|about|posts|mentions|followers|friends_likes)\/?$/i, '')
+      .replace(/\/+$/, '');
+    if (!cleanPath || cleanPath === '/') {
+      return { pageUrl: '', extractedId: '', embeddedLabel: '' };
+    }
+    const keepParams = new URLSearchParams();
+    for (const [k, v] of u.searchParams.entries()) {
+      if (/^(fbclid|mibextid|__cft__|__tn__|ref|hc_ref|fref|sk|paipv|eav)/i.test(k)) continue;
+      keepParams.set(k, v);
+    }
+    const qs = keepParams.toString();
+    return {
+      pageUrl: `https://www.facebook.com${cleanPath}${qs ? `?${qs}` : ''}`,
+      extractedId: '',
+      embeddedLabel,
+    };
+  } catch {
+    return { pageUrl: '', extractedId: '', embeddedLabel: '' };
+  }
+}
+
+export function parseSheetPagesFromCsv(csvText, { blockedKeys = new Set(), prevLabelByKey = new Map() } = {}) {
+  const records = parseSheetCsvRecords(csvText);
+  if (!records || records.length === 0) {
+    throw new Error('Sheet không có dữ liệu.');
+  }
+
+  const normCell = (v) => String(v ?? '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  const isHeaderCandidate = (row) => {
+    if (!Array.isArray(row)) return false;
+    const cells = row.map((c) => normCell(c).toLowerCase()).filter(Boolean);
+    if (cells.length === 0) return false;
+    // A header row should not contain Facebook URLs
+    if (cells.some((c) => /facebook\.com|fb\.com|https?:\/\//i.test(c))) return false;
+    const kwHits = cells.filter((c) => /^(id|stt|no\.?|page|fanpage|trang|link|url|name|tên|ten|file|link file|conten|content|caption|chap|comment)$/i.test(c)
+      || /(link\s*page|page\s*url|page\s*id|page\s*name|tên\s*page|ten\s*page|tên\s*trang|fanpage|link\s*file|content|caption|link\s*chap)/i.test(c)).length;
+    return kwHits >= 1;
+  };
+
+  // Prefer Row 2 (index 1) so Row 1 stays strictly ignored on standard 9S Sheets!
+  let headerIdx = -1;
+  if (records.length >= 2 && isHeaderCandidate(records[1])) {
+    headerIdx = 1;
+  } else if (isHeaderCandidate(records[0])) {
+    headerIdx = 0;
+  } else {
+    const scanLimit = Math.min(5, records.length);
+    for (let i = 2; i < scanLimit; i++) {
+      if (isHeaderCandidate(records[i])) {
+        headerIdx = i;
+        break;
+      }
+    }
+  }
+
+  const dataStartIdx = headerIdx >= 0 ? headerIdx + 1 : 0;
+  const headers = headerIdx >= 0
+    ? records[headerIdx].map((h) => normCell(h).toLowerCase())
+    : [];
+
+  // Smart priority column detection
+  const detectPageColFromData = () => {
+    const counts = new Map();
+    const maxSample = Math.min(records.length, dataStartIdx + 300);
+    for (let i = dataStartIdx; i < maxSample; i++) {
+      const r = records[i];
+      if (!Array.isArray(r)) continue;
+      for (let c = 0; c < r.length; c++) {
+        const val = normCell(r[c]);
+        if (!val) continue;
+        if (/(?:facebook\.com|fb\.com)\//i.test(val)) {
+          counts.set(c, (counts.get(c) || 0) + 1);
+        }
+      }
+    }
+    let bestCol = -1;
+    let bestCnt = 0;
+    for (const [col, cnt] of counts.entries()) {
+      if (cnt > bestCnt) {
+        bestCnt = cnt;
+        bestCol = col;
+      }
+    }
+    return bestCol;
+  };
+
+  let colPage = -1;
+  if (headers.length > 0) {
+    colPage = headers.findIndex((h) => /^(link\s*page|page\s*url|url\s*page|link\s*fanpage|fanpage\s*url|fb\s*url|facebook\s*url|link\s*fb|url\s*fb)$/i.test(h)
+      || /(link\s*page|page\s*url|url\s*page|link\s*fanpage|fanpage\s*url)/i.test(h));
+    if (colPage < 0) {
+      colPage = headers.findIndex((h) => /\b(page|fanpage|trang)\b/i.test(h)
+        && !/\b(id|name|tên|ten|status|trạng|note|ghi\s*chú|follow|view|reach)\b/i.test(h));
+    }
+    if (colPage < 0) {
+      colPage = headers.findIndex((h) => /\b(url|link)\b/i.test(h)
+        && !/\b(file|video|drive|chap|comment|cmt|audio|thumb|img|image|ảnh|anh)\b/i.test(h));
+    }
+  }
+  const dataColPage = detectPageColFromData();
+  if (colPage < 0) {
+    colPage = dataColPage >= 0 ? dataColPage : 1;
+  } else if (dataColPage >= 0 && dataColPage !== colPage) {
+    // Verify the header-matched column actually contains FB URLs; if empty/wrong, trust data-driven column!
+    let headerColHits = 0;
+    const maxSample = Math.min(records.length, dataStartIdx + 100);
+    for (let i = dataStartIdx; i < maxSample; i++) {
+      if (extractCleanFbPageUrl(records[i]?.[colPage]).pageUrl) headerColHits++;
+    }
+    if (headerColHits === 0) colPage = dataColPage;
+  }
+
+  let colId = -1;
+  if (headers.length > 0) {
+    colId = headers.findIndex((h, idx) => idx !== colPage && /^(id|page\s*id|id\s*page|uid|stt)$/i.test(h));
+    if (colId < 0) {
+      colId = headers.findIndex((h, idx) => idx !== colPage && /\bid\b/i.test(h)
+        && !/\b(video|reel|post|file|drive|chap)\b/i.test(h));
+    }
+  }
+  if (colId < 0 && colPage !== 0) colId = 0;
+
+  let colName = -1;
+  if (headers.length > 0) {
+    colName = headers.findIndex((h, idx) => idx !== colPage && idx !== colId
+      && /^(page\s*name|tên\s*page|ten\s*page|tên\s*trang|ten\s*trang|fanpage\s*name|name|tên|ten|label)$/i.test(h));
+    if (colName < 0) {
+      colName = headers.findIndex((h, idx) => idx !== colPage && idx !== colId
+        && /(page\s*name|tên\s*page|ten\s*page|tên\s*trang|fanpage\s*name)/i.test(h)
+        && !/\b(file|video|user|via|nick|note|ghi\s*chú)\b/i.test(h));
+    }
+  }
+
+  const pages = [];
+  const seen = new Set();
+  let blockedSkipped = 0;
+  let duplicateSkipped = 0;
+  let invalidSkipped = 0;
+  let totalRowsScanned = 0;
+
+  for (let i = dataStartIdx; i < records.length; i++) {
+    const r = records[i];
+    if (!Array.isArray(r)) continue;
+    const rawPage = normCell(r[colPage]);
+    const rawId = colId >= 0 ? normCell(r[colId]) : '';
+    const rawName = colName >= 0 ? normCell(r[colName]) : '';
+    if (!rawPage && !rawId && !rawName) continue;
+    totalRowsScanned++;
+
+    const { pageUrl, extractedId, embeddedLabel } = extractCleanFbPageUrl(rawPage);
+    if (!pageUrl) {
+      // Only count as invalid if the row actually had something in the Page column
+      if (rawPage) invalidSkipped++;
+      continue;
+    }
+
+    const key = normPageKey(pageUrl) || pageUrl.toLowerCase();
+    if (seen.has(key)) {
+      duplicateSkipped++;
+      continue;
+    }
+    seen.add(key);
+
+    if (blockedKeys.has(key)) {
+      blockedSkipped++;
+      continue;
+    }
+
+    const finalId = rawId || extractedId || '';
+    const finalLabel = rawName || embeddedLabel || prevLabelByKey.get(key) || '';
+    pages.push({ id: finalId, pageUrl, label: finalLabel });
+  }
+
+  return {
+    pages,
+    blockedSkipped,
+    duplicateSkipped,
+    invalidSkipped,
+    totalRowsScanned,
+    detectedHeaderRow: headerIdx >= 0 ? headerIdx + 1 : 0,
+    detectedColumns: { id: colId, page: colPage, name: colName },
+  };
+}
+
 /**
- * Fetch ONLY Page IDs & Page URLs from an account's Google Sheet.
- * Intentionally ignores Row 1 (index 0) so no sensitive header info is ever read or returned.
+ * Fetch Page IDs, Page URLs, and optional Page Names from an account's Google Sheet.
+ * Prefers Row 2 (index 1) as the header row so Row 1 stays strictly ignored on standard 9S Sheets.
  */
 export async function importPagesFromSheet(name) {
   const acc = loadPosterAccounts().find((a) => a.name === name);
@@ -543,45 +809,42 @@ export async function importPagesFromSheet(name) {
   if (!acc.sheet || /^DAN_LINK/i.test(acc.sheet)) {
     throw new Error(`Nick "${name}" chưa cấu hình link Google Sheet.`);
   }
-  const csvUrl = acc.sheet.includes('/export?') ? acc.sheet : toCsvExportUrl(acc.sheet);
+  const csvUrl = toCsvExportUrl(acc.sheet);
   const res = await fetch(csvUrl, { redirect: 'follow' });
   if (!res.ok) throw new Error(`Không tải được Google Sheet (HTTP ${res.status}). Hãy đảm bảo Sheet đang bật quyền xem.`);
+  const contentType = String(res.headers.get('content-type') || '').toLowerCase();
   const csvText = await res.text();
-  if (/^\s*<!doctype html/i.test(csvText)) {
-    throw new Error('Google Sheet đang ở chế độ riêng tư — hãy chia sẻ "Bất kỳ ai có đường liên kết đều xem được".');
+  if (contentType.includes('text/html') || /^\s*(?:<!doctype html|<html)/i.test(csvText)) {
+    throw new Error('Google Sheet đang ở chế độ riêng tư hoặc link chưa đúng — hãy chia sẻ "Bất kỳ ai có đường liên kết đều xem được".');
   }
-  const records = parseCsv(csvText);
-  if (records.length < 3) throw new Error('Sheet không đủ dòng dữ liệu (cần tối thiểu 3 dòng).');
 
-  // Row 1 (index 0) is strictly ignored. Row 2 (index 1) is the column header row.
-  const headers = records[1].map((h) => String(h || '').trim().toLowerCase());
-  const findCol = (cands, fallback) => {
-    const idx = headers.findIndex((h) => cands.some((c) => h.includes(c)));
-    return idx >= 0 ? idx : fallback;
+  // Preserve existing human-readable labels from saved pages when Sheet has no separate name column
+  const prevStore = loadPagesStore();
+  const prevLabelByKey = new Map();
+  for (const prev of (Array.isArray(prevStore[name]) ? prevStore[name] : [])) {
+    const k = normPageKey(prev?.pageUrl);
+    if (k && prev?.label) prevLabelByKey.set(k, String(prev.label).trim());
+  }
+
+  const parsed = parseSheetPagesFromCsv(csvText, {
+    blockedKeys: getBlockedPageKeys(),
+    prevLabelByKey,
+  });
+  if (parsed.pages.length === 0 && parsed.blockedSkipped === 0) {
+    throw new Error(
+      `Không tìm thấy link Fanpage Facebook hợp lệ trong Sheet (đã quét ${parsed.totalRowsScanned} dòng, cột Page=${parsed.detectedColumns.page + 1}).`
+    );
+  }
+  savePagesForAccount(name, parsed.pages);
+  return {
+    pages: getSavedPagesForAccount(name),
+    blockedSkipped: parsed.blockedSkipped,
+    duplicateSkipped: parsed.duplicateSkipped,
+    invalidSkipped: parsed.invalidSkipped,
+    totalRowsScanned: parsed.totalRowsScanned,
+    detectedHeaderRow: parsed.detectedHeaderRow,
+    detectedColumns: parsed.detectedColumns,
   };
-  const colId = findCol(['id'], 0);
-  const colPage = findCol(['page'], 1);
-
-  const pages = [];
-  const seen = new Set();
-  const blocked = getBlockedPageKeys();
-  let blockedSkipped = 0;
-  for (let i = 2; i < records.length; i++) {
-    const r = records[i];
-    const id = String(r[colId] ?? '').trim();
-    const pageUrl = String(r[colPage] ?? '').trim();
-    if (!pageUrl || !/^https?:\/\//i.test(pageUrl)) continue;
-    const key = normPageKey(pageUrl);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    if (blocked.has(key)) {
-      blockedSkipped++;
-      continue;
-    }
-    pages.push({ id, pageUrl, label: '' });
-  }
-  savePagesForAccount(name, pages);
-  return { pages: getSavedPagesForAccount(name), blockedSkipped };
 }
 
 function parseProxyForScan(rawProxy) {

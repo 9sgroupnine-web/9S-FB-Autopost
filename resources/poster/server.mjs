@@ -751,9 +751,9 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && posterImportMatch) {
       const name = decodeURIComponent(posterImportMatch[1]);
       try {
-        const { pages, blockedSkipped } = await importPagesFromSheet(name);
+        const rImp = await importPagesFromSheet(name);
         broadcastFbStatus();
-        return sendJson(res, 200, { ok: true, name, count: pages.length, blockedSkipped, pages });
+        return sendJson(res, 200, { ok: true, name, count: rImp.pages.length, ...rImp });
       } catch (err) {
         return sendJson(res, 400, { error: err?.message || String(err) });
       }
