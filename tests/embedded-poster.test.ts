@@ -350,4 +350,63 @@ describe('Embedded fb-reel-poster backend (poster_core.mjs & server.mjs)', () =>
       rmSync(tmpData, { recursive: true, force: true })
     }
   })
+
+  it('prunes stale page_check.json results and recomputes summary when pages are saved or deleted', async () => {
+    const tmpData = mkdtempSync(join(tmpdir(), '9s-poster-prune-'))
+    process.env.POSTER_DATA_DIR = tmpData
+
+    try {
+      const core = await import(`${POSTER_DIR_CODE}/poster_core.mjs?tp=${Date.now()}`)
+      core.savePosterAccounts([{ name: 'Fb1', sheet: '', delaySeconds: 15, minHoursBetweenPosts: 4 }])
+      core.savePagesForAccount('Fb1', [
+        { pageUrl: 'https://www.facebook.com/profile.php?id=1001', label: 'Keep' },
+        { pageUrl: 'https://www.facebook.com/profile.php?id=1002', label: 'Remove1' },
+        { pageUrl: 'https://www.facebook.com/profile.php?id=1003', label: 'Remove2' }
+      ])
+      const logsDir = join(tmpData, 'logs', 'Fb1')
+      mkdirSync(logsDir, { recursive: true })
+      writeFileSync(
+        join(logsDir, 'page_check.json'),
+        JSON.stringify({
+          finished: true,
+          summary: { total: 3, checked: 3, admin: 2, viewOnly: 1, missing: 0, error: 0, hot: 2 },
+          results: [
+            { pageUrl: 'https://www.facebook.com/profile.php?id=1001', pageName: 'Keep', status: 'admin', maxViews: 500 },
+            { pageUrl: 'https://www.facebook.com/profile.php?id=1002', pageName: 'Remove1', status: 'admin', maxViews: 900 },
+            { pageUrl: 'https://www.facebook.com/profile.php?id=1003', pageName: 'Remove2', status: 'view_only', maxViews: 0 }
+          ]
+        }),
+        'utf8'
+      )
+
+      // Replace saved pages with only 1001 (simulates Sheet import or deleting 1002 & 1003)
+      core.savePagesForAccount('Fb1', [
+        { pageUrl: 'https://www.facebook.com/profile.php?id=1001', label: 'Keep' }
+      ])
+      const report = core.getPageCheckReport('Fb1')
+      expect(report.results).toHaveLength(1)
+      expect(report.summary).toEqual({
+        total: 1,
+        checked: 1,
+        admin: 1,
+        viewOnly: 0,
+        missing: 0,
+        error: 0,
+        hot: 1
+      })
+      const acc = core.listPosterAccounts().find((a: { name: string }) => a.name === 'Fb1')
+      expect(acc.savedPagesCount).toBe(1)
+      expect(acc.pageCheckSummary.admin).toBe(1)
+      expect(acc.pageCheckSummary.viewOnly).toBe(0)
+
+      // Deleting ALL pages also clears page_check.json completely
+      core.savePagesForAccount('Fb1', [])
+      expect(core.getPageCheckReport('Fb1').results).toHaveLength(0)
+
+      const appSrc = readFileSync(resolve(__dirname, '../src/renderer/src/App.tsx'), 'utf8')
+      expect(appSrc).toContain('if ((pagesRes.pages || []).length === 0)')
+    } finally {
+      rmSync(tmpData, { recursive: true, force: true })
+    }
+  })
 })

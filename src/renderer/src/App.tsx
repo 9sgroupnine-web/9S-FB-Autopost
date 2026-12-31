@@ -138,7 +138,7 @@ export default function App(): React.JSX.Element {
   const [updateOpen, setUpdateOpen] = useState(false)
   const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatus>({
     phase: 'idle',
-    currentVersion: '3.0.9',
+    currentVersion: '3.0.10',
     availableVersion: null,
     releaseNotes: null,
     releaseDate: null,
@@ -225,25 +225,28 @@ export default function App(): React.JSX.Element {
         })
       }
 
-      // Also include Pages present only in page_check.json (e.g. checked directly from Google Sheet)
-      for (const r of checkRes.results || []) {
-        const key = normalizeKey(r.pageUrl)
-        if (!key || blockedSet.has(key) || seen.has(key)) continue
-        seen.add(key)
-        merged.push({
-          id: r.id || '',
-          pageUrl: r.pageUrl,
-          label: r.pageName || '',
-          pageName: r.pageName || '',
-          status: r.status || '',
-          note: r.note || '',
-          followers: r.followers ?? null,
-          followersLabel: r.followersLabel || '',
-          recentLabels: r.recentLabels || [],
-          maxViews: r.maxViews ?? 0,
-          avgViews: r.avgViews ?? null,
-          lastPostHoursAgo: r.lastPostHoursAgo ?? null
-        })
+      // Only show page_check.json-only entries when no saved page list exists yet (e.g. checked straight from Sheet).
+      // Once a VIA has a saved page list (from Sheet/VIA/paste), NEVER resurrect stale/deleted pages from old page_check.json!
+      if ((pagesRes.pages || []).length === 0) {
+        for (const r of checkRes.results || []) {
+          const key = normalizeKey(r.pageUrl)
+          if (!key || blockedSet.has(key) || seen.has(key)) continue
+          seen.add(key)
+          merged.push({
+            id: r.id || '',
+            pageUrl: r.pageUrl,
+            label: r.pageName || '',
+            pageName: r.pageName || '',
+            status: r.status || '',
+            note: r.note || '',
+            followers: r.followers ?? null,
+            followersLabel: r.followersLabel || '',
+            recentLabels: r.recentLabels || [],
+            maxViews: r.maxViews ?? 0,
+            avgViews: r.avgViews ?? null,
+            lastPostHoursAgo: r.lastPostHoursAgo ?? null
+          })
+        }
       }
 
       setPages(merged)
@@ -443,7 +446,7 @@ export default function App(): React.JSX.Element {
               <span className="truncate text-sm font-bold tracking-tight text-white">
                 9S FB Studio Poster
               </span>
-              <Pill tone="copper">v{updaterStatus.currentVersion || '3.0.9'}</Pill>
+              <Pill tone="copper">v{updaterStatus.currentVersion || '3.0.10'}</Pill>
               <Pill tone={serverReady ? 'sage' : 'brick'}>
                 {serverReady ? '● Core Ready' : '○ Connecting...'}
               </Pill>

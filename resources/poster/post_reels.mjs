@@ -2634,7 +2634,7 @@ async function checkPagesStatus(context, firstPage, targetRows) {
               summary.missing++;
             } else {
               const extracted = await workerPage.evaluate(() => {
-                const ignoreRe = /^(notifications|facebook|manage page|quản lý trang|thông báo|menu|more tools|công cụ khác|reels|thước phim|photos|ảnh|featured|nổi bật|posts|bài viết|details|chi tiết|intro|giới thiệu|about|friends|bạn bè|followers|người theo dõi|videos|video)$/i;
+                const ignoreRe = /^(notifications|facebook|manage page|quản lý trang|thông báo|menu|more tools|công cụ khác|reels|thước phim|photos|ảnh|featured|nổi bật|posts|bài viết|details|chi tiết|intro|giới thiệu|about|friends|bạn bè|followers|người theo dõi|videos|video|new|mới|all|tất cả)$/i;
                 let name = '';
                 const headings = Array.from(document.querySelectorAll('h1, h2'));
                 for (const h of headings) {

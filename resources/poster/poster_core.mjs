@@ -396,15 +396,24 @@ export function listPosterAccounts() {
     const hasProfile = fs.existsSync(path.join(profDir, 'Default'));
     const hasMeoExt = extInfo.exists ? isExtensionInstalledInProfile(profDir, extInfo.extPath) : false;
     const run = activeWorkers.get(a.name);
+    const savedPages = Array.isArray(pagesStore[a.name]) ? pagesStore[a.name] : [];
     const pcFile = getPageCheckFile(a);
     let pageCheckSummary = null;
     if (fs.existsSync(pcFile)) {
       try {
         const pc = JSON.parse(fs.readFileSync(pcFile, 'utf8').replace(/^\uFEFF/, ''));
-        pageCheckSummary = pc.summary || null;
+        if (savedPages.length > 0 && Array.isArray(pc.results)) {
+          const savedKeys = new Set(savedPages.map((p) => normPageKey(p?.pageUrl)).filter(Boolean));
+          const activeResults = pc.results.filter((r) => {
+            const k = normPageKey(r?.pageUrl);
+            return k && savedKeys.has(k);
+          });
+          pageCheckSummary = activeResults.length > 0 ? computePageCheckSummary(activeResults) : null;
+        } else {
+          pageCheckSummary = pc.summary || null;
+        }
       } catch {}
     }
-    const savedPages = Array.isArray(pagesStore[a.name]) ? pagesStore[a.name] : [];
     const lb = lastBatches[a.name] || null;
     const prog = readBestAccountProgress(a, lb);
     return {
@@ -432,6 +441,48 @@ export function listPosterAccounts() {
       lastBatch: lb,
     };
   });
+}
+
+function computePageCheckSummary(results) {
+  const s = { total: 0, checked: 0, admin: 0, viewOnly: 0, missing: 0, error: 0, hot: 0 };
+  for (const r of (Array.isArray(results) ? results : [])) {
+    s.total++;
+    s.checked++;
+    const st = String(r?.status || '').toLowerCase();
+    if (st === 'admin') s.admin++;
+    else if (st === 'view_only') s.viewOnly++;
+    else if (st === 'missing') s.missing++;
+    else if (st === 'error') s.error++;
+    if (Number(r?.maxViews || 0) >= 150) s.hot++;
+  }
+  return s;
+}
+
+export function prunePageCheckResults(name, allowedKeys) {
+  const acc = loadPosterAccounts().find((a) => a.name === name);
+  if (!acc) return 0;
+  const pcFile = getPageCheckFile(acc);
+  if (!fs.existsSync(pcFile)) return 0;
+  try {
+    const pc = JSON.parse(fs.readFileSync(pcFile, 'utf8').replace(/^\uFEFF/, ''));
+    const prevResults = Array.isArray(pc.results) ? pc.results : [];
+    const kept = prevResults.filter((r) => {
+      const k = normPageKey(r?.pageUrl);
+      return Boolean(k && allowedKeys.has(k));
+    });
+    const removed = prevResults.length - kept.length;
+    if (removed > 0) {
+      const updated = {
+        ...pc,
+        results: kept,
+        summary: computePageCheckSummary(kept),
+      };
+      fs.writeFileSync(pcFile, JSON.stringify(updated, null, 2), 'utf8');
+    }
+    return removed;
+  } catch {
+    return 0;
+  }
 }
 
 export function getSavedPagesForAccount(name) {
@@ -491,6 +542,8 @@ export function savePagesForAccount(name, pages) {
   }
   store[name] = clean;
   savePagesStore(store);
+  // Keep page_check.json strictly synced with saved pages so deleted/out-of-sheet ghost pages never reappear
+  prunePageCheckResults(name, seen);
   return clean;
 }
 

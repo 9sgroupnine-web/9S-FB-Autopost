@@ -1,4 +1,4 @@
 {
-  "version": "3.0.9",
-  "note": "9S FB Studio Poster v3.0.9: sửa lỗi Nạp Page từ Sheet (dùng csv-parse chuẩn thay parser thủ công để không bị nuốt dòng do dấu ngoặc kép, tự dò đúng cột URL/ID/Tên Page, chuẩn hóa URL & đồng bộ normPageKey với page_check.json, giữ nguyên tên Page cũ và báo chi tiết số dòng quét/trùng/chặn/lỗi)."
+  "version": "3.0.10",
+  "note": "9S FB Studio Poster v3.0.10: sửa triệt để lỗi các Page cũ không có trong Sheet vẫn hiện trong Báo Cáo và không xóa được (ngừng gộp ngược từ page_check.json khi đã có danh sách Page, tự cắt bỏ kết quả cũ & cập nhật lại thống kê Còn/Reach/Xem khi nạp Sheet hoặc xóa/chặn Page, bỏ qua tiêu đề 'New'/'Mới' khi quét tên Page)."
 }
