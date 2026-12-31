@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -142,5 +142,79 @@ describe('Embedded fb-reel-poster backend (poster_core.mjs & server.mjs)', () =>
 
     const callCount = (src.match(/await enableAiLabelIfAvailable\(page\);/g) || []).length
     expect(callCount).toBe(2)
+
+    // Verify single-composer anti-split-brain guards (Create reel vs Create post overlay)
+    expect(src).toContain('async function inspectComposerContainers(page, baseNameLower = \'\')')
+    expect(src).toContain('async function closeConflictingEmptyCreatePostDialog(page,')
+    expect(src).toContain('occludedByDialog')
+    expect(src).toContain('await submitReelPost(page, composer, row.content);')
+    expect(src).toContain('matchFollowerToken')
+    expect(src).toContain('followersLabel,')
+    expect(src).toContain("const ONLY_FAILED = Boolean(args['only-failed']);")
+    expect(src).toContain('async function acceptFacebookCookiesIfShown(page)')
+    expect(src).toContain('Allow all cookies')
+    expect(src).toContain('async function dismissEventPopupIfShown(page)')
+    expect(src).toContain('Thêm lịch sự kiện')
+
+    const coreSrc = readFileSync(join(POSTER_DIR_CODE, 'poster_core.mjs'), 'utf8')
+    expect(coreSrc).toContain('export async function acceptFacebookCookiesIfShown')
+
+    const srvSrc = readFileSync(join(POSTER_DIR_CODE, 'server.mjs'), 'utf8')
+    expect(srvSrc).toContain('retry-failed')
+    expect(srvSrc).toContain('--only-failed')
+  })
+
+  it('passes followers and followersLabel from page_check.json through getSavedPagesForAccount', async () => {
+    const tmpData = mkdtempSync(join(tmpdir(), '9s-poster-follow-'))
+    process.env.POSTER_DATA_DIR = tmpData
+
+    try {
+      const core = await import(`${POSTER_DIR_CODE}/poster_core.mjs?tf=${Date.now()}`)
+      core.savePosterAccounts([{ name: 'fb_follow', sheet: '', delaySeconds: 30, minHoursBetweenPosts: 3 }])
+      core.savePagesForAccount('fb_follow', [
+        { pageUrl: 'https://www.facebook.com/profile.php?id=999111222', label: 'Page Alpha' }
+      ])
+      const logsDir = join(tmpData, 'logs', 'fb_follow')
+      mkdirSync(logsDir, { recursive: true })
+      writeFileSync(
+        join(logsDir, 'page_check.json'),
+        JSON.stringify({
+          finished: true,
+          summary: { total: 1, checked: 1, admin: 1, hot: 1, viewOnly: 0, missing: 0, error: 0 },
+          results: [
+            {
+              rowNum: 3,
+              pageUrl: 'https://www.facebook.com/profile.php?id=999111222',
+              pageName: 'Page Alpha',
+              status: 'admin',
+              followers: 12450,
+              followersLabel: '12.5K',
+              recentLabels: ['1.2K', '800', '500'],
+              maxViews: 1200,
+              avgViews: 833,
+              lastPostHoursAgo: 4.2
+            }
+          ]
+        }),
+        'utf8'
+      )
+
+      const rows = core.getSavedPagesForAccount('fb_follow')
+      expect(rows).toHaveLength(1)
+      expect(rows[0].followers).toBe(12450)
+      expect(rows[0].followersLabel).toBe('12.5K')
+
+      const appSrc = readFileSync(resolve(__dirname, '../src/renderer/src/App.tsx'), 'utf8')
+      expect(appSrc).toContain('>Follow</th>')
+      expect(appSrc).toContain('value="followers"')
+      expect(appSrc).toContain('retry-failed')
+      expect(appSrc).toContain('Chạy lại lỗi/bỏ qua')
+
+      const modalsSrc = readFileSync(resolve(__dirname, '../src/renderer/src/components/ViaModals.tsx'), 'utf8')
+      expect(modalsSrc).toContain('getAccountProgress')
+      expect(modalsSrc).toContain('retry-failed')
+    } finally {
+      rmSync(tmpData, { recursive: true, force: true })
+    }
   })
 })

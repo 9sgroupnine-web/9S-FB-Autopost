@@ -48,6 +48,8 @@ export interface PosterPageRow {
   pageName: string
   status: string
   note?: string
+  followers?: number | null
+  followersLabel?: string
   recentLabels: string[]
   maxViews: number
   avgViews: number | null
@@ -65,6 +67,8 @@ export interface PageCheckReport {
     pageName?: string
     status?: string
     note?: string
+    followers?: number | null
+    followersLabel?: string
     recentLabels?: string[]
     maxViews?: number
     avgViews?: number | null
@@ -224,10 +228,11 @@ export const posterApi = {
       | 'test-sheet'
       | 'dry-run'
       | 'retry-skipped'
+      | 'retry-failed'
       | 'reset-state'
       | 'wipe-data'
   ) =>
-    reqJson<{ ok: boolean; [k: string]: unknown }>(
+    reqJson<{ ok: boolean; count?: number; source?: string; [k: string]: unknown }>(
       `/api/poster/accounts/${encodeURIComponent(name)}/${action}`,
       { method: 'POST', body: JSON.stringify({}) }
     ),
@@ -255,6 +260,23 @@ export const posterApi = {
     reqJson<{ name: string; pages: PosterPageRow[] }>(
       `/api/poster/accounts/${encodeURIComponent(name)}/pages`
     ),
+  getAccountProgress: (name: string) =>
+    reqJson<{
+      name: string
+      total: number
+      done: number
+      skipped: number
+      error: number
+      source: string
+      entries: Array<{
+        rowNum: number | string
+        status: string
+        id?: string
+        pageUrl?: string
+        reason?: string
+        finishedAt?: string
+      }>
+    }>(`/api/poster/accounts/${encodeURIComponent(name)}/progress`),
   getPageCheck: (name: string) =>
     reqJson<PageCheckReport>(
       `/api/poster/accounts/${encodeURIComponent(name)}/page-check`

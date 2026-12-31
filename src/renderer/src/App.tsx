@@ -17,6 +17,7 @@ import {
   Plus,
   Puzzle,
   RefreshCw,
+  RotateCcw,
   Search,
   Square,
   Trash2,
@@ -48,7 +49,7 @@ import { UpdateModal } from './components/UpdateModal'
 import type { UpdaterStatus } from '../../preload/index.d'
 
 type PageFilter = 'all' | 'alive' | 'view_only' | 'viral' | 'reach' | 'dead' | 'zero'
-type PageSort = 'sheet' | 'max_view' | 'oldest'
+type PageSort = 'sheet' | 'max_view' | 'followers' | 'oldest'
 
 const VIRAL_VIEW_THRESHOLD = 100_000
 
@@ -126,7 +127,7 @@ export default function App(): React.JSX.Element {
   const [updateOpen, setUpdateOpen] = useState(false)
   const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatus>({
     phase: 'idle',
-    currentVersion: '3.0.6',
+    currentVersion: '3.0.7',
     availableVersion: null,
     releaseNotes: null,
     releaseDate: null,
@@ -204,6 +205,8 @@ export default function App(): React.JSX.Element {
           pageName: c?.pageName || p.pageName || '',
           status: c?.status || p.status || '',
           note: c?.note || p.note || '',
+          followers: c?.followers ?? p.followers ?? null,
+          followersLabel: c?.followersLabel || p.followersLabel || '',
           recentLabels: c?.recentLabels?.length ? c.recentLabels : p.recentLabels || [],
           maxViews: c?.maxViews ?? p.maxViews ?? 0,
           avgViews: c?.avgViews ?? p.avgViews ?? null,
@@ -223,6 +226,8 @@ export default function App(): React.JSX.Element {
           pageName: r.pageName || '',
           status: r.status || '',
           note: r.note || '',
+          followers: r.followers ?? null,
+          followersLabel: r.followersLabel || '',
           recentLabels: r.recentLabels || [],
           maxViews: r.maxViews ?? 0,
           avgViews: r.avgViews ?? null,
@@ -346,6 +351,7 @@ export default function App(): React.JSX.Element {
 
     const out = [...list]
     if (pageSort === 'max_view') out.sort((a, b) => (b.maxViews || 0) - (a.maxViews || 0))
+    else if (pageSort === 'followers') out.sort((a, b) => (b.followers ?? -1) - (a.followers ?? -1))
     else if (pageSort === 'oldest') {
       out.sort((a, b) => (b.lastPostHoursAgo ?? -1) - (a.lastPostHoursAgo ?? -1))
     }
@@ -426,7 +432,7 @@ export default function App(): React.JSX.Element {
               <span className="truncate text-sm font-bold tracking-tight text-white">
                 9S FB Studio Poster
               </span>
-              <Pill tone="copper">v{updaterStatus.currentVersion || '3.0.6'}</Pill>
+              <Pill tone="copper">v{updaterStatus.currentVersion || '3.0.7'}</Pill>
               <Pill tone={serverReady ? 'sage' : 'brick'}>
                 {serverReady ? '● Core Ready' : '○ Connecting...'}
               </Pill>
@@ -877,6 +883,30 @@ export default function App(): React.JSX.Element {
                         <Trash2 className="h-3 w-3" />
                       </button>
                     </div>
+
+                    {!acc.running && prog.skipped + prog.error > 0 && (
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="btn-obs-amber w-full py-1 text-[11px]"
+                          title="Chỉ chạy lại các link lỗi hoặc bỏ qua trước đó (không chạy lại link đã đăng)"
+                          onClick={async () => {
+                            const failCount = prog.skipped + prog.error
+                            try {
+                              const r = await posterApi.runAccountAction(acc.name, 'retry-failed')
+                              notify(
+                                `Đang chạy lại ${r.count ?? failCount} link lỗi/bỏ qua cho "${acc.name}".`
+                              )
+                              await refreshAll()
+                            } catch (e) {
+                              notify(e instanceof Error ? e.message : String(e), 'err')
+                            }
+                          }}
+                        >
+                          <RotateCcw className="h-3 w-3" /> Chạy lại lỗi/bỏ qua ({prog.skipped + prog.error})
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )
               })
@@ -1004,6 +1034,7 @@ export default function App(): React.JSX.Element {
               >
                 <option value="sheet">Thứ tự Sheet</option>
                 <option value="max_view">Max View ↓</option>
+                <option value="followers">Follow ↓</option>
                 <option value="oldest">Cuối cũ nhất</option>
               </select>
               <input
@@ -1033,7 +1064,7 @@ export default function App(): React.JSX.Element {
             aria-label="Bảng Báo Cáo Fanpages"
             className="table-wrapper flex-1"
           >
-            <table className="w-full min-w-[740px] border-separate border-spacing-0 text-left text-xs">
+            <table className="w-full min-w-[820px] border-separate border-spacing-0 text-left text-xs">
               <thead>
                 <tr className="text-[10.5px] font-bold uppercase tracking-wider text-[#B5B0A6]">
                   <th className="w-9 border-b border-[#33312D] bg-[#1D1C1A] px-3 py-2.5">
@@ -1049,6 +1080,7 @@ export default function App(): React.JSX.Element {
                     />
                   </th>
                   <th className="border-b border-[#33312D] bg-[#1D1C1A] px-3 py-2.5">Page</th>
+                  <th className="border-b border-[#33312D] bg-[#1D1C1A] px-3 py-2.5">Follow</th>
                   <th className="border-b border-[#33312D] bg-[#1D1C1A] px-3 py-2.5">3 bài gần</th>
                   <th className="border-b border-[#33312D] bg-[#1D1C1A] px-3 py-2.5">Max view</th>
                   <th className="border-b border-[#33312D] bg-[#1D1C1A] px-3 py-2.5">Cuối</th>
@@ -1059,7 +1091,7 @@ export default function App(): React.JSX.Element {
               <tbody>
                 {filteredPages.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-14 text-center text-[#9A968E]">
+                    <td colSpan={8} className="px-4 py-14 text-center text-[#9A968E]">
                       {activeVia
                         ? `Chưa có Page nào cho "${activeVia.name}". Bấm "Nạp Page từ Sheet", "Nạp Page từ VIA" hoặc "Dán list Page".`
                         : 'Hãy bấm "+ Thêm VIA" ở cột trái để bắt đầu.'}
@@ -1117,6 +1149,22 @@ export default function App(): React.JSX.Element {
                           <div className="truncate font-mono text-[10.5px] text-[#9A968E]" title={pg.pageUrl}>
                             {pg.pageUrl.replace(/^https?:\/\/(www\.)?facebook\.com\//i, '')}
                           </div>
+                        </td>
+                        <td
+                          className="border-b border-[#242320] px-3 py-2.5 font-mono text-[11.5px] whitespace-nowrap"
+                          title={
+                            pg.followers !== null && pg.followers !== undefined
+                              ? `${pg.followers.toLocaleString('vi-VN')} người theo dõi`
+                              : undefined
+                          }
+                        >
+                          {pg.followers !== null && pg.followers !== undefined ? (
+                            <strong className="text-[#80A9DE]">{formatNumber(pg.followers)}</strong>
+                          ) : pg.followersLabel ? (
+                            <strong className="text-[#80A9DE]">{pg.followersLabel}</strong>
+                          ) : (
+                            <span className="text-[#757169]">—</span>
+                          )}
                         </td>
                         <td className="border-b border-[#242320] px-3 py-2.5 font-mono text-[11.5px] text-[#D4CFC6] whitespace-nowrap">
                           {pg.recentLabels && pg.recentLabels.length > 0

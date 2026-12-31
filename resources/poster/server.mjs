@@ -838,7 +838,7 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    const posterActMatch = p.match(/^\/api\/poster\/accounts\/([^/]+)\/(login|extensions|open-chrome|check-pages|stop|resume-batch|run-sheet|test-sheet|dry-run|retry-skipped|reset-state|wipe-data)$/);
+    const posterActMatch = p.match(/^\/api\/poster\/accounts\/([^/]+)\/(login|extensions|open-chrome|check-pages|stop|resume-batch|run-sheet|test-sheet|dry-run|retry-skipped|retry-failed|reset-state|wipe-data)$/);
     if (req.method === 'POST' && posterActMatch) {
       const name = decodeURIComponent(posterActMatch[1]);
       const action = posterActMatch[2];
@@ -912,7 +912,37 @@ const server = http.createServer(async (req, res) => {
           }
           return sendJson(res, 400, { error: `Nick "${name}" chưa có Page nào trong mục "A. PAGE ĐÍCH" (bấm "👤 Nạp Page từ VIA" / "Nạp Page từ Sheet" / "📋 Dán list Page" trước)!` });
         }
-        if (['run-sheet', 'test-sheet', 'dry-run', 'retry-skipped'].includes(action)) {
+        if (action === 'retry-failed' || action === 'retry-skipped') {
+          const prog = getAccountSheetProgress(name);
+          const failCount = (prog.skipped || 0) + (prog.error || 0);
+          if (action === 'retry-failed' && failCount === 0) {
+            return sendJson(res, 400, { error: `Nick "${name}" không có dòng lỗi hoặc bỏ qua nào để chạy lại.` });
+          }
+          const lb = loadLastBatches()[name];
+          const useBatch = Boolean(
+            lb && lb.csvPath && fs.existsSync(lb.csvPath)
+            && (prog.source === 'batch' || !acc.sheet || /^DAN_LINK/i.test(acc.sheet))
+          );
+          if (!useBatch && (!acc.sheet || /^DAN_LINK/i.test(acc.sheet))) {
+            return sendJson(res, 400, { error: `Nick "${name}" chưa có link Google Sheet hoặc batch gần nhất để chạy lại.` });
+          }
+          const extra = useBatch
+            ? ['--sheet', lb.csvPath, '--state', lb.statePath, '--start', '3', '--retry-skipped', '--only-failed', '--continue-on-error']
+            : ['--retry-skipped', ...(action === 'retry-failed' ? ['--only-failed'] : []), '--continue-on-error'];
+          const modeLabel = action === 'retry-failed'
+            ? `Chạy lại ${failCount} lỗi/bỏ qua`
+            : 'Thử lại dòng bỏ qua';
+          spawnPosterWorker({
+            name,
+            extraArgs: extra,
+            mode: modeLabel,
+            ...(useBatch ? { csvPath: lb.csvPath, statePath: lb.statePath } : {}),
+            onLog: pushFbLog,
+            onStatus: broadcastFbStatus,
+          });
+          return sendJson(res, 200, { ok: true, count: failCount, source: useBatch ? 'batch' : 'sheet' });
+        }
+        if (['run-sheet', 'test-sheet', 'dry-run'].includes(action)) {
           if (!acc.sheet || /^DAN_LINK/i.test(acc.sheet)) {
             return sendJson(res, 400, { error: `Nick "${name}" chưa điền link Google Sheet (bấm ✏️ Sửa để dán link).` });
           }
@@ -922,8 +952,6 @@ const server = http.createServer(async (req, res) => {
             spawnPosterWorker({ name, extraArgs: ['--limit', '1'], mode: 'Test Sheet 1 bài', onLog: pushFbLog, onStatus: broadcastFbStatus });
           } else if (action === 'dry-run') {
             spawnPosterWorker({ name, extraArgs: ['--dry-run'], mode: 'Kiểm tra dữ liệu Sheet', onLog: pushFbLog, onStatus: broadcastFbStatus });
-          } else if (action === 'retry-skipped') {
-            spawnPosterWorker({ name, extraArgs: ['--retry-skipped', '--continue-on-error'], mode: 'Thử lại dòng bỏ qua', onLog: pushFbLog, onStatus: broadcastFbStatus });
           }
           return sendJson(res, 200, { ok: true });
         }

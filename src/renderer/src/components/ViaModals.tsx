@@ -601,9 +601,22 @@ export function ViaReportModal({
   const [diskLines, setDiskLines] = useState<string[]>([])
   const [screenshots, setScreenshots] = useState<string[]>([])
   const [activeShot, setActiveShot] = useState<string | null>(null)
+  const [failedEntries, setFailedEntries] = useState<
+    Array<{
+      rowNum: number | string
+      status: string
+      id?: string
+      pageUrl?: string
+      reason?: string
+      finishedAt?: string
+    }>
+  >([])
 
   useEffect(() => {
-    if (!account) return
+    if (!account) {
+      setFailedEntries([])
+      return
+    }
     setActiveShot(null)
     void posterApi
       .getAccountLogs(account.name)
@@ -612,10 +625,21 @@ export function ViaReportModal({
         setScreenshots(r.screenshots || [])
       })
       .catch(() => {})
-  }, [account])
+    void posterApi
+      .getAccountProgress(account.name)
+      .then((r) => {
+        const list = (r.entries || []).filter((e) => {
+          const st = (e.status || '').toLowerCase()
+          return st === 'skipped' || st === 'error'
+        })
+        setFailedEntries(list)
+      })
+      .catch(() => setFailedEntries([]))
+  }, [account, account?.sheetProgress?.skipped, account?.sheetProgress?.error, account?.running])
 
   const filteredLive = liveLogs.filter((l) => !account || l.name === account.name || l.name === 'SYSTEM')
   const prog = account?.sheetProgress
+  const failCount = (prog?.skipped ?? 0) + (prog?.error ?? 0)
 
   return (
     <NativeModal
@@ -678,17 +702,20 @@ export function ViaReportModal({
             </button>
             <button
               type="button"
+              disabled={account.running || failCount === 0}
               className="btn-obs-amber"
+              title="Chỉ chạy lại các dòng lỗi hoặc bỏ qua trước đó (giữ nguyên các dòng đã đăng)"
               onClick={async () => {
                 try {
-                  await posterApi.runAccountAction(account.name, 'retry-skipped')
-                  onNotify('Đang chạy lại các dòng bỏ qua...')
+                  const r = await posterApi.runAccountAction(account.name, 'retry-failed')
+                  onNotify(`Đang chạy lại ${r.count ?? failCount} link lỗi/bỏ qua của "${account.name}"...`)
+                  await onRefresh()
                 } catch (e) {
                   onNotify(e instanceof Error ? e.message : String(e), 'err')
                 }
               }}
             >
-              <RotateCcw className="h-3 w-3" /> Thử lại bỏ qua
+              <RotateCcw className="h-3 w-3" /> Chạy lại lỗi/bỏ qua ({failCount})
             </button>
             <button
               type="button"
@@ -719,6 +746,44 @@ export function ViaReportModal({
             >
               Reset state
             </button>
+          </div>
+        )}
+
+        {failedEntries.length > 0 && (
+          <div className="space-y-1.5 rounded-lg border border-[#543D1E] bg-[#221C14] p-2.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#E5A94C]">
+              Danh sách link lỗi / bỏ qua trước đó ({failedEntries.length})
+            </div>
+            <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
+              {failedEntries.map((item, idx) => (
+                <div
+                  key={`fail-${item.rowNum}-${idx}`}
+                  className="flex items-start justify-between gap-2 rounded border border-[#3B3020] bg-[#171512] px-2 py-1.5 text-[11px]"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono font-semibold text-[#EFECE6]">Dòng {item.rowNum}</span>
+                      <Pill tone={item.status === 'error' ? 'brick' : 'amber'}>
+                        {item.status === 'error' ? 'Lỗi' : 'Bỏ qua'}
+                      </Pill>
+                      {item.pageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => void window.desktop?.openUrl(item.pageUrl!)}
+                          className="truncate font-mono text-[10.5px] text-[#80A9DE] hover:underline"
+                          title={item.pageUrl}
+                        >
+                          {item.pageUrl.replace(/^https?:\/\/(www\.)?facebook\.com\//i, '')}
+                        </button>
+                      )}
+                    </div>
+                    {item.reason && (
+                      <div className="break-words text-[10.5px] text-[#C8C0B4]">{item.reason}</div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 

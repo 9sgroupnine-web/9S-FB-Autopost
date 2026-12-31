@@ -460,6 +460,8 @@ export function getSavedPagesForAccount(name) {
       label: p.label || (check?.pageName || ''),
       pageName: check?.pageName || '',
       status: check ? check.status : '',
+      followers: check && check.followers !== undefined && check.followers !== null ? check.followers : null,
+      followersLabel: check ? (check.followersLabel || '') : '',
       recentLabels: check ? (check.recentLabels || []) : [],
       maxViews: check ? (check.maxViews ?? 0) : 0,
       avgViews: check ? (check.avgViews ?? null) : null,
@@ -607,6 +609,65 @@ function parseProxyForScan(rawProxy) {
  * Scan Facebook Pages managed by a logged-in VIA profile directly (no Google Sheet needed).
  * Runs headless with the VIA's own Chrome profile & proxy, skips blocked pages, and merges cleanly.
  */
+export async function acceptFacebookCookiesIfShown(page, onLog = null) {
+  const btnReSrc = '^(Allow all cookies|Allow essential and optional cookies|Accept all cookies|Accept all|Cho phép tất cả cookie|Cho phép cookie thiết yếu và không bắt buộc|Chấp nhận tất cả cookie|Chấp nhận tất cả)$';
+  const ctxReSrc = 'Allow the use of cookies|cookies from Facebook|Cookies Policy|Decline optional cookies|Cho phép sử dụng cookie|cookie từ Facebook|Chính sách cookie|Từ chối cookie không bắt buộc';
+  try {
+    const clicked = await page.evaluate(({ bSrc, cSrc }) => {
+      const btnRe = new RegExp(bSrc, 'i');
+      const ctxRe = new RegExp(cSrc, 'i');
+      const isVisible = (el) => {
+        if (!el) return false;
+        const st = window.getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+        const r = el.getBoundingClientRect();
+        return r.width >= 30 && r.height >= 20;
+      };
+      const getLabel = (el) => String(el.getAttribute('aria-label') || el.innerText || el.textContent || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      const dialogs = [...document.querySelectorAll('[role="dialog"], [aria-modal="true"]')];
+      for (const d of dialogs) {
+        if (!isVisible(d)) continue;
+        if (!ctxRe.test(String(d.innerText || d.textContent || ''))) continue;
+        const allowBtn = [...d.querySelectorAll('button, [role="button"], div[tabindex="0"]')]
+          .find((b) => isVisible(b) && btnRe.test(getLabel(b)));
+        if (allowBtn) {
+          allowBtn.scrollIntoView({ block: 'center', inline: 'center' });
+          allowBtn.click();
+          return getLabel(allowBtn);
+        }
+      }
+      if (!ctxRe.test(document.body?.innerText || '')) return '';
+      for (const b of document.querySelectorAll('button, [role="button"]')) {
+        if (!isVisible(b)) continue;
+        const lbl = getLabel(b);
+        if (btnRe.test(lbl)) {
+          b.scrollIntoView({ block: 'center', inline: 'center' });
+          b.click();
+          return lbl;
+        }
+      }
+      return '';
+    }, { bSrc: btnReSrc, cSrc: ctxReSrc }).catch(() => '');
+
+    if (clicked) {
+      onLog?.(`🍪 Đã tự động bấm "${clicked}" trên popup cookie Facebook.`);
+      await page.waitForTimeout(1000).catch(() => {});
+      return true;
+    }
+    const pwBtn = page.getByRole('button', { name: new RegExp(btnReSrc, 'i') }).first();
+    if (await pwBtn.isVisible().catch(() => false)) {
+      await pwBtn.click({ timeout: 4000 }).catch(() => {});
+      onLog?.('🍪 Đã tự động bấm "Allow all cookies" trên popup cookie Facebook.');
+      await page.waitForTimeout(1000).catch(() => {});
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
 export async function importPagesFromVia(name, { onLog = () => {} } = {}) {
   if (activeWorkers.has(name)) {
     throw new Error(`Nick "${name}" đang chạy tự động — hãy bấm "■ Dừng" trước khi nạp Page từ VIA.`);
@@ -716,6 +777,7 @@ export async function importPagesFromVia(name, { onLog = () => {} } = {}) {
       timeout: 30000,
     });
     await page.waitForTimeout(3200);
+    await acceptFacebookCookiesIfShown(page, onLog);
     await checkAuth();
 
     const collectedMap = new Map();
@@ -1382,6 +1444,7 @@ export async function loginPosterWithCookie(name, rawCookie, {
     page.setDefaultTimeout(25000);
     await page.goto('https://www.facebook.com/', { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForTimeout(2600);
+    await acceptFacebookCookiesIfShown(page, onLog);
 
     const cur = page.url() || '';
     const passVisible = await page.locator('input[name="pass"], input[type="password"]').first().isVisible().catch(() => false);
@@ -2154,6 +2217,7 @@ export async function scanPageReels({
     page.setDefaultTimeout(25000);
     await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForTimeout(2600);
+    await acceptFacebookCookiesIfShown(page, onLog);
 
     const cur = page.url();
     const passCount = await page.locator('input[name="pass"], input[type="password"]').count().catch(() => 0);

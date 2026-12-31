@@ -1,4 +1,4 @@
 {
-  "version": "3.0.6",
-  "note": "9S FB Studio Poster v3.0.6: tích hợp tự động cập nhật trực tiếp ngay trong ứng dụng (electron-updater + hộp thoại tiến độ tải & cài đặt tự động khởi động lại), không cần tải thủ công mỗi lần có bản mới."
+  "version": "3.0.7",
+  "note": "9S FB Studio Poster v3.0.7: bổ sung cột Follow (quét khi Check Page + sắp xếp Follow ↓), sửa lỗi dán caption nhầm khung Create post/Create reel, thêm nút Chạy lại lỗi/bỏ qua (--only-failed), tự bấm Allow all cookies và tự bỏ qua popup thêm lịch/sự kiện khi đăng."
 }
