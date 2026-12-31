@@ -209,10 +209,47 @@ describe('Embedded fb-reel-poster backend (poster_core.mjs & server.mjs)', () =>
       expect(appSrc).toContain('value="followers"')
       expect(appSrc).toContain('retry-failed')
       expect(appSrc).toContain('Chạy lại lỗi/bỏ qua')
+      expect(appSrc).toContain("'reset-state'")
+      expect(appSrc).toContain('Reset chạy lại')
 
       const modalsSrc = readFileSync(resolve(__dirname, '../src/renderer/src/components/ViaModals.tsx'), 'utf8')
       expect(modalsSrc).toContain('getAccountProgress')
       expect(modalsSrc).toContain('retry-failed')
+
+      const postSrc = readFileSync(join(POSTER_DIR_CODE, 'post_reels.mjs'), 'utf8')
+      expect(postSrc).toContain('const START_ROW = Number(args.start || fileConfig.startRow || 3);')
+    } finally {
+      rmSync(tmpData, { recursive: true, force: true })
+    }
+  })
+
+  it('resets progress strictly for one VIA without affecting other or similarly prefixed VIAs', async () => {
+    const tmpData = mkdtempSync(join(tmpdir(), '9s-poster-reset-'))
+    process.env.POSTER_DATA_DIR = tmpData
+
+    try {
+      const core = await import(`${POSTER_DIR_CODE}/poster_core.mjs?tr=${Date.now()}`)
+      core.savePosterAccounts([
+        { name: 'Fb1', sheet: '', delaySeconds: 15, minHoursBetweenPosts: 4 },
+        { name: 'Fb1_backup', sheet: '', delaySeconds: 15, minHoursBetweenPosts: 4 },
+        { name: 'Fb2', sheet: '', delaySeconds: 60, minHoursBetweenPosts: 6 }
+      ])
+      const statesDir = join(tmpData, 'states')
+      const queueDir = join(tmpData, 'queue')
+      mkdirSync(statesDir, { recursive: true })
+      mkdirSync(queueDir, { recursive: true })
+      writeFileSync(join(statesDir, 'Fb1.json'), '{"rows":{"3":{"status":"done"}}}', 'utf8')
+      writeFileSync(join(statesDir, 'Fb1_backup.json'), '{"rows":{"3":{"status":"done"}}}', 'utf8')
+      writeFileSync(join(statesDir, 'Fb2.json'), '{"rows":{"3":{"status":"done"}}}', 'utf8')
+      writeFileSync(join(queueDir, 'Fb1_20261230120000.state.json'), '{"rows":{}}', 'utf8')
+      writeFileSync(join(queueDir, 'Fb1_backup_20261230120000.state.json'), '{"rows":{}}', 'utf8')
+      writeFileSync(join(queueDir, 'Fb2_20261230120000.state.json'), '{"rows":{}}', 'utf8')
+
+      const removed = core.resetPosterSheetState('Fb1')
+      expect(removed).toBe(2)
+      expect(core.getAccountSheetProgress('Fb1').total).toBe(0)
+      expect(core.getAccountSheetProgress('Fb1_backup').done).toBe(1)
+      expect(core.getAccountSheetProgress('Fb2').done).toBe(1)
     } finally {
       rmSync(tmpData, { recursive: true, force: true })
     }

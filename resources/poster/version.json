@@ -1,4 +1,4 @@
 {
-  "version": "3.0.7",
-  "note": "9S FB Studio Poster v3.0.7: bổ sung cột Follow (quét khi Check Page + sắp xếp Follow ↓), sửa lỗi dán caption nhầm khung Create post/Create reel, thêm nút Chạy lại lỗi/bỏ qua (--only-failed), tự bấm Allow all cookies và tự bỏ qua popup thêm lịch/sự kiện khi đăng."
+  "version": "3.0.8",
+  "note": "9S FB Studio Poster v3.0.8: thêm nút Reset riêng từng VIA ngay trên thẻ VIA (cạnh nút Chạy lại lỗi/bỏ qua) để xóa tiến độ Sheet/Batch của riêng VIA đó và chạy lại từ dòng 3 như lần đầu (không ảnh hưởng VIA khác, sửa mặc định START_ROW=3)."
 }

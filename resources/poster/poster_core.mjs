@@ -979,11 +979,12 @@ export function resetPosterSheetState(name) {
   if (fs.existsSync(sf)) {
     try { fs.unlinkSync(sf); removedCount++; } catch {}
   }
-  // 2. Delete ALL batch .state.json files for this VIA (keep .csv pairs & posted_history.json intact!)
+  // 2. Delete batch .state.json files strictly belonging to THIS VIA only (never match similarly prefixed VIA names!)
   if (fs.existsSync(QUEUE_DIR)) {
-    const prefix = `${acc.name}_`;
+    const escaped = acc.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const batchStateRe = new RegExp(`^${escaped}_\\d{14}(?:\\d{3}_[0-9a-f]+)?\\.state\\.json$`, 'i');
     for (const f of fs.readdirSync(QUEUE_DIR)) {
-      if (f.startsWith(prefix) && f.endsWith('.state.json')) {
+      if (batchStateRe.test(f)) {
         try { fs.unlinkSync(path.join(QUEUE_DIR, f)); removedCount++; } catch {}
       }
     }

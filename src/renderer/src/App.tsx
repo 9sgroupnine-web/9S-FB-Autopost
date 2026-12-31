@@ -127,7 +127,7 @@ export default function App(): React.JSX.Element {
   const [updateOpen, setUpdateOpen] = useState(false)
   const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatus>({
     phase: 'idle',
-    currentVersion: '3.0.7',
+    currentVersion: '3.0.8',
     availableVersion: null,
     releaseNotes: null,
     releaseDate: null,
@@ -432,7 +432,7 @@ export default function App(): React.JSX.Element {
               <span className="truncate text-sm font-bold tracking-tight text-white">
                 9S FB Studio Poster
               </span>
-              <Pill tone="copper">v{updaterStatus.currentVersion || '3.0.7'}</Pill>
+              <Pill tone="copper">v{updaterStatus.currentVersion || '3.0.8'}</Pill>
               <Pill tone={serverReady ? 'sage' : 'brick'}>
                 {serverReady ? '● Core Ready' : '○ Connecting...'}
               </Pill>
@@ -884,18 +884,49 @@ export default function App(): React.JSX.Element {
                       </button>
                     </div>
 
-                    {!acc.running && prog.skipped + prog.error > 0 && (
-                      <div onClick={(e) => e.stopPropagation()}>
+                    {!acc.running && prog.total > 0 && (
+                      <div
+                        className="flex items-center gap-1"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {prog.skipped + prog.error > 0 && (
+                          <button
+                            type="button"
+                            className="btn-obs-amber min-w-0 flex-1 py-1 text-[10.5px]"
+                            title="Chỉ chạy lại các link lỗi hoặc bỏ qua trước đó (không chạy lại link đã đăng)"
+                            onClick={async () => {
+                              const failCount = prog.skipped + prog.error
+                              try {
+                                const r = await posterApi.runAccountAction(acc.name, 'retry-failed')
+                                notify(
+                                  `Đang chạy lại ${r.count ?? failCount} link lỗi/bỏ qua cho "${acc.name}".`
+                                )
+                                await refreshAll()
+                              } catch (e) {
+                                notify(e instanceof Error ? e.message : String(e), 'err')
+                              }
+                            }}
+                          >
+                            <RefreshCw className="h-3 w-3 shrink-0" />
+                            <span className="truncate">Chạy lại lỗi/bỏ qua ({prog.skipped + prog.error})</span>
+                          </button>
+                        )}
                         <button
                           type="button"
-                          className="btn-obs-amber w-full py-1 text-[11px]"
-                          title="Chỉ chạy lại các link lỗi hoặc bỏ qua trước đó (không chạy lại link đã đăng)"
+                          className={cn(
+                            'btn-obs py-1 text-[10.5px]',
+                            prog.skipped + prog.error > 0 ? 'shrink-0 px-2' : 'w-full'
+                          )}
+                          title="Chỉ reset riêng VIA này về dòng 3 để bấm Chạy Sheet chạy lại từ đầu (không ảnh hưởng VIA khác, giữ nguyên đăng nhập & Page)"
                           onClick={async () => {
-                            const failCount = prog.skipped + prog.error
+                            const ok = window.confirm(
+                              `Chỉ reset tiến độ chạy của riêng VIA "${acc.name}" (${prog.done}✓ · ${prog.skipped}⚠ · ${prog.error}✗) về dòng 3?\n\n• Không ảnh hưởng đến các VIA khác.\n• Vẫn giữ nguyên đăng nhập Facebook, danh sách Page và lịch sử đã đăng.\n• Sau đó bấm "Chạy Sheet" để đăng lại từ dòng 3 như lần đầu.`
+                            )
+                            if (!ok) return
                             try {
-                              const r = await posterApi.runAccountAction(acc.name, 'retry-failed')
+                              await posterApi.runAccountAction(acc.name, 'reset-state')
                               notify(
-                                `Đang chạy lại ${r.count ?? failCount} link lỗi/bỏ qua cho "${acc.name}".`
+                                `Đã reset riêng "${acc.name}" về dòng 3 — bấm "Chạy Sheet" để chạy lại từ đầu!`
                               )
                               await refreshAll()
                             } catch (e) {
@@ -903,7 +934,8 @@ export default function App(): React.JSX.Element {
                             }
                           }}
                         >
-                          <RotateCcw className="h-3 w-3" /> Chạy lại lỗi/bỏ qua ({prog.skipped + prog.error})
+                          <RotateCcw className="h-3 w-3 shrink-0" />
+                          {prog.skipped + prog.error > 0 ? 'Reset' : 'Reset chạy lại từ đầu'}
                         </button>
                       </div>
                     )}

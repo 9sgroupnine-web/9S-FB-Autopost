@@ -66,7 +66,7 @@ fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
 fs.mkdirSync(LOGS_DIR, { recursive: true });
 
 const SHEET_SOURCE = args.sheet || fileConfig.sheet || '';
-const START_ROW = Number(args.start || fileConfig.startRow || 4);
+const START_ROW = Number(args.start || fileConfig.startRow || 3);
 const END_ROW = args.end ? Number(args.end) : (fileConfig.endRow ? Number(fileConfig.endRow) : Infinity);
 const LIMIT = args.limit ? Number(args.limit) : Infinity;
 const DELAY_SEC = Number(args.delay || fileConfig.delaySeconds || 60);
